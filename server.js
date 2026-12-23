@@ -142,7 +142,7 @@ register('browser_snapshot', 'Read the page as an indented accessibility tree: r
   }
   return textResult(result.text);
 } });
-register('browser_find', 'Find elements by description, e.g. "delete button of contract 123" or "campo de busca". Matches words, synonyms (pt/en), icons and the surrounding row or section; returns uids. Cheaper than a snapshot when you know what you want.', {
+register('browser_find', 'Find elements by description, e.g. "delete button of product 123" or "campo de busca". Matches words, synonyms (pt/en), icons and the surrounding row or section; returns uids. Cheaper than a snapshot when you know what you want.', {
   ...tab, query: z.string().min(1).max(200), frame_id: z.string().optional(), max_results: z.number().int().min(1).max(20).default(8),
 }, 'find', { readOnly: true, transform: (result) => textResult(result.text) });
 const actionFields = {

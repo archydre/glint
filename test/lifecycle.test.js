@@ -130,11 +130,11 @@ test('controller keeps standby session overlay between actions until session fin
   assert.equal(evalExprs.length, 2);
   assert.match(evalExprs[0], /"active"/);
   assert.match(evalExprs[1], /"standby"/);
-  assert.match(evalExprs[1], /em sessão/);
+  assert.match(evalExprs[1], /in session/);
 
   await controller.queue('tab', { action: 'keep_open', tab_id: 10, keep_open: true }, (check) =>
     controller.dispatch('tab', { action: 'keep_open', tab_id: 10, keep_open: true }, check, { client_id: 'c1' }),
   );
   assert.match(evalExprs[3], /"done"/);
-  assert.match(evalExprs[3], /concluído/);
+  assert.match(evalExprs[3], /done/);
 });

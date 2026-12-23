@@ -5,15 +5,15 @@ async function refresh() {
     const result = await chrome.runtime.sendMessage({ type: 'bridge-status' });
     const groupCount = Array.isArray(result.groups) ? result.groups.length : 0;
     status.textContent = result.connected
-      ? `Conectado · ${result.ownedTabCount} aba(s) em ${groupCount} grupo(s)`
-      : result.pairingError || 'Servidor MCP desconectado.';
+      ? `Connected · ${result.ownedTabCount} ${result.ownedTabCount === 1 ? 'tab' : 'tabs'} in ${groupCount} ${groupCount === 1 ? 'group' : 'groups'}`
+      : result.pairingError || 'MCP server disconnected.';
     document.querySelector('#activity').textContent = result.stopped
-      ? 'Execução parada'
+      ? 'Execution stopped'
       : result.paused
-        ? 'Execução pausada'
+        ? 'Execution paused'
         : result.current
-          ? `${result.current.method} · aba ${result.current.tab_id ?? 'nova'}`
-          : 'Aguardando ações do agente';
+          ? `${result.current.method} · tab ${result.current.tab_id ?? 'new'}`
+          : 'Waiting for agent actions';
     document.querySelector('#follow-actions').checked = result.follow_actions === true;
     document.querySelector('#activity-glow').checked = result.activity_glow !== false;
     document.querySelector('#agent-notes').checked = result.agent_notes !== false;
@@ -36,7 +36,7 @@ async function refresh() {
       const closeBtn = document.createElement('button');
       closeBtn.type = 'button';
       closeBtn.className = 'group-close';
-      closeBtn.textContent = 'Fechar';
+      closeBtn.textContent = 'Close';
       closeBtn.addEventListener('click', async () => {
         await chrome.runtime.sendMessage({ type: 'bridge-close-group', group: group.title });
         await refresh();
@@ -45,7 +45,7 @@ async function refresh() {
       list.appendChild(item);
     }
   } catch {
-    status.textContent = 'Extensão iniciando…';
+    status.textContent = 'Extension starting…';
   }
 }
 

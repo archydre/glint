@@ -1,19 +1,19 @@
 <!doctype html>
-<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Glint MCP</title><link rel="stylesheet" href="popup.css"><script src="popup.js" defer></script></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Glint MCP</title><link rel="stylesheet" href="popup.css"><script src="popup.js" defer></script></head>
 <body><main>
-<h1>Glint MCP</h1><p id="status" role="status">Verificando conexão…</p>
+<h1>Glint MCP</h1><p id="status" role="status">Checking connection…</p>
 <p id="activity" class="hint"></p>
 <ul id="groups" class="groups"></ul>
-<label class="preference"><input id="activity-glow" type="checkbox" checked> Borda luminosa de atividade</label>
-<label class="preference"><input id="agent-notes" type="checkbox" checked> Mostrar comentários da IA</label>
-<label class="preference"><input id="auto-close" type="checkbox" checked> Fechar abas ao encerrar agente</label>
-<label class="preference"><input id="follow-actions" type="checkbox"> Acompanhar testes em primeiro plano</label>
-<div class="controls"><button id="pause">Pausar</button><button id="resume">Retomar</button><button id="stop">Parar</button></div>
-<button id="panel">Abrir painel</button>
-<button id="reconnect">Reconectar</button>
-<details><summary>Pareamento local (fallback manual)</summary>
-<p class="hint">Com <code>glint setup</code> o pareamento é automático. Se precisar colar manualmente, use o conteúdo de <code>~/.local/share/glint/pairing-token</code>.</p>
-<form id="pair-form"><label for="token">Token local</label><input id="token" type="password" autocomplete="off" required minlength="16"><button>Parear</button></form>
+<label class="preference"><input id="activity-glow" type="checkbox" checked> Activity edge glow</label>
+<label class="preference"><input id="agent-notes" type="checkbox" checked> Show agent comments</label>
+<label class="preference"><input id="auto-close" type="checkbox" checked> Close tabs when an agent disconnects</label>
+<label class="preference"><input id="follow-actions" type="checkbox"> Follow agent actions in the foreground</label>
+<div class="controls"><button id="pause">Pause</button><button id="resume">Resume</button><button id="stop">Stop</button></div>
+<button id="panel">Open panel</button>
+<button id="reconnect">Reconnect</button>
+<details><summary>Local pairing (manual fallback)</summary>
+<p class="hint">Pairing is automatic with <code>glint setup</code>. To pair manually, paste the contents of <code>~/.local/share/glint/pairing-token</code>.</p>
+<form id="pair-form"><label for="token">Local token</label><input id="token" type="password" autocomplete="off" required minlength="16"><button>Pair</button></form>
 </details>
-<p class="hint">Cada agente pode isolar abas em seu próprio grupo (ex.: nome da tarefa) e fechá-las ao concluir.</p>
+<p class="hint">Each agent can keep its tabs in its own group (e.g. the task name) and close them when done.</p>
 </main></body></html>
