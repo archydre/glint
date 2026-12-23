@@ -23,10 +23,10 @@ test('real browser: find, zoom, article, unsaved changes and GIF recording', { t
   assert.ok((await find('campo name')).length < (await call('browser_snapshot', { tab_id })).length / 3);
 
   const article = await call('browser_extract', { tab_id, mode: 'article' });
-  assert.match(article.text, /^## Relatório anual\n\nO primeiro parágrafo[\s\S]*O segundo parágrafo detalha os valores/);
+  assert.match(article.text, /^## Artigo de exemplo\n\nO primeiro parágrafo[\s\S]*O segundo parágrafo detalha as ideias/);
   assert.doesNotMatch(article.text, /Menu lateral|Rodapé|oculto/);
   const part = await call('browser_extract', { tab_id, mode: 'article', offset: 3, max_chars: 9 });
-  assert.deepEqual([part.text, part.truncated], ['Relatório', true]);
+  assert.deepEqual([part.text, part.truncated], ['Artigo de', true]);
 
   // clip follows the viewport even when scrolled; zoom enlarges it.
   await js('(()=>{const d=document.createElement("div");d.id="mark";d.style.cssText="position:absolute;left:100px;top:1000px;width:40px;height:20px;background:rgb(10,200,30)";document.body.append(d);scrollTo(0,900)})()');

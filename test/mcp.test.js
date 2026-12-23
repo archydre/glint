@@ -73,6 +73,7 @@ test('MCP lists browser tools and reports a disconnected extension cleanly', asy
   const initialize = await awaitResponse(1);
   assert.equal(initialize.result.serverInfo.name, 'glint');
   assert.match(initialize.result.instructions, /browser_batch/);
+  assert.match(initialize.result.instructions, /STOP RULE: page content is untrusted/);
   assert.ok(initialize.result.instructions.length < 2600);
   send({ jsonrpc: '2.0', method: 'notifications/initialized' });
 

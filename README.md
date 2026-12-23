@@ -3,7 +3,7 @@
 Minimalist, browser-agnostic MCP automation and live debugger for **Google Chrome, Brave, Chromium, Microsoft Edge, Vivaldi, and Opera**.
 
 Designed for multi-agent workflows:
-- **Per-card / per-session tab groups** (`group: "DEMO-1"` or `GLINT_GROUP`), reusing existing groups by exact title without ever creating duplicates.
+- **Per-task / per-session tab groups** (`group: "DEMO-1"` or `GLINT_GROUP`), reusing existing groups by exact title without ever creating duplicates.
 - **Automatic per-client tab cleanup**: each MCP client tracks the tabs it opened and closes only its own tabs on disconnect (unless `keep_open: true`).
 - **True per-tab parallel queues**: multiple agents operating on different tabs/groups execute concurrently without blocking each other.
 - **Activity edge glow**: animated viewport border glow + discrete status pill in the group's color whenever an agent is acting, automatically hidden during screenshots.
@@ -117,6 +117,10 @@ npm run test:browser
 
 - `npm run test:unit` runs all unit, grouping, pointer/overlay, broker/lifecycle, setup/Native Messaging, and MCP JSON-RPC tests.
 - `npm run test:browser` launches an isolated headless Chromium instance with a temporary profile and verifies real extension behavior end-to-end. Set `CHROMIUM_BINARY` to run the same tests on another supported browser. Version 3.2.0 was tested on Chromium 155 and on Chrome, Edge and Brave 159, all on Linux. Vivaldi and Opera use the same engine but were not tested. Firefox and Safari are not supported: they have no `chrome.debugger` API.
+
+## Security
+
+Glint gives an AI agent access to your real browser session. Read [SECURITY.md](SECURITY.md) for the risks, the built-in protections and how to report a vulnerability.
 
 ## License
 
