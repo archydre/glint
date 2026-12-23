@@ -47,7 +47,7 @@ test('setActivityOverlay injects border glow and group badge cleanly', async () 
 
   const shown = await setActivityOverlay(debuggerApi, 7, {
     active: true,
-    label: 'DEMO-1 · clicando',
+    label: 'DEMO-1 · clicking',
     colorHex: '#a855f7',
     glowEnabled: true,
   });
@@ -59,7 +59,7 @@ test('setActivityOverlay injects border glow and group badge cleanly', async () 
   const standbyShown = await setActivityOverlay(debuggerApi, 7, {
     active: false,
     mode: 'standby',
-    label: 'DEMO-1 · em sessão',
+    label: 'DEMO-1 · in session',
     colorHex: '#a855f7',
     glowEnabled: true,
     fadeAfterMs: 0,
@@ -67,5 +67,5 @@ test('setActivityOverlay injects border glow and group badge cleanly', async () 
   assert.equal(standbyShown, true);
   assert.match(calls[1].params.expression, /glintEdgeStandby/);
   assert.match(calls[1].params.expression, /"standby"/);
-  assert.match(calls[1].params.expression, /em sessão/);
+  assert.match(calls[1].params.expression, /in session/);
 });

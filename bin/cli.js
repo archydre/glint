@@ -8,20 +8,20 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 function printHelp() {
   console.log(`glint (glint-mcp) — Browser-agnostic multi-agent MCP automation & live debugger
 
-Uso:
-  glint setup [opções]   Configura browsers (Native Messaging) e clientes MCP em 1 comando
-  glint launch [opções]  Abre o browser escolhido com a extensão já carregada (--load-extension)
-  glint doctor [--json]  Diagnostica token, Native Messaging, browsers, clientes e portas
-  glint serve            Inicia o servidor MCP stdio (mesmo que node server.js)
+Usage:
+  glint setup [options]  Configure browsers (Native Messaging) and MCP clients in 1 command
+  glint launch [options] Open the chosen browser with the extension loaded (--load-extension)
+  glint doctor [--json]  Check token, Native Messaging, browsers, clients and ports
+  glint serve            Start the stdio MCP server (same as node server.js)
 
-Opções de setup:
-  --yes, -y              Aceita seleção padrão (todos browsers/clientes detectados)
-  --browsers <lista|all> Ex.: chrome,brave,chromium,edge,vivaldi,opera
-  --clients <lista|all>  Ex.: codex,claude,agy,gemini,cursor,opencode,vscode
-  --silent-debugger      Adiciona --silent-debugger-extension-api em *-flags.conf (Linux)
-  --dry-run              Simula alterações sem gravar arquivos
+Setup options:
+  --yes, -y              Accept the default selection (all detected browsers/clients)
+  --browsers <list|all>  E.g. chrome,brave,chromium,edge,vivaldi,opera
+  --clients <list|all>   E.g. codex,claude,agy,gemini,cursor,opencode,vscode
+  --silent-debugger      Add --silent-debugger-extension-api to *-flags.conf (Linux)
+  --dry-run              Simulate changes without writing files
 
-Opções de launch:
+Launch options:
   --browser <id>         chrome | brave | chromium | edge | vivaldi | opera
 `);
 }
@@ -63,21 +63,21 @@ if (command === 'serve') {
   if (flags.json) {
     console.log(JSON.stringify(result, null, 2));
   } else {
-    console.log(`\n✔ Setup ${result.dryRun ? '(dry-run) ' : ''}concluído!`);
+    console.log(`\n✔ Setup ${result.dryRun ? '(dry-run) ' : ''}complete!`);
     console.log(`  Extension ID:   ${result.extensionId}`);
     console.log(`  Extension Path: ${result.extensionPath}`);
-    console.log(`  Native Hosts:   ${result.nativeHosts.length} instalados (${result.browsers.map((b) => b.name).join(', ')})`);
+    console.log(`  Native Hosts:   ${result.nativeHosts.length} installed (${result.browsers.map((b) => b.name).join(', ')})`);
     for (const c of result.clients) {
-      console.log(`  Cliente ${c.id}: ${c.status === 'configured' ? `✔ ${c.target}` : `✖ ${c.error}`}`);
+      console.log(`  Client ${c.id}: ${c.status === 'configured' ? `✔ ${c.target}` : `✖ ${c.error}`}`);
     }
     if (result.flags.length) {
       console.log(`  Flags silent:   ${result.flags.map((f) => f.path).join(', ')}`);
     }
-    console.log('\nPróximo passo único no browser (se ainda não carregou a extensão):');
+    console.log('\nOne last step in the browser (if the extension is not loaded yet):');
     for (const b of result.browsers) {
-      console.log(`  • ${b.name}: abra ${b.extensionsUrl}, ative Modo do Desenvolvedor e carregue:\n    ${result.extensionPath}`);
+      console.log(`  • ${b.name}: open ${b.extensionsUrl}, enable Developer mode and load:\n    ${result.extensionPath}`);
     }
-    console.log('  (O pareamento local será automático via Native Messaging! Ou rode: glint launch)\n');
+    console.log('  (Local pairing is automatic via Native Messaging. Or run: glint launch)\n');
   }
 } else if (command === 'doctor') {
   const report = await runDoctor();
@@ -85,25 +85,25 @@ if (command === 'serve') {
     console.log(JSON.stringify(report, null, 2));
   } else {
     console.log('=== Glint MCP Doctor ===');
-    console.log(`Node.js: ${report.nodeVersion} (${report.nodeSupported ? 'OK' : 'Requer >= 22'})`);
-    console.log(`Token:   ${report.tokenExists ? '✔ presente' : '✖ ausente'} (${report.tokenPath})`);
-    console.log(`Bridge:  ${report.bridgeListening ? '✔ ativo (47651)' : '• inativo (sobe sob demanda)'}`);
-    console.log(`Broker:  ${report.brokerListening ? '✔ ativo (47652)' : '• inativo (sobe sob demanda)'}`);
-    console.log(`Versão:  ${report.version}${report.versionWarning ? ` | ✖ ${report.versionWarning}` : report.versions ? ' (servidor, broker e extensão iguais)' : ''}`);
-    console.log('\nNavegadores:');
+    console.log(`Node.js: ${report.nodeVersion} (${report.nodeSupported ? 'OK' : 'Requires >= 22'})`);
+    console.log(`Token:   ${report.tokenExists ? '✔ present' : '✖ missing'} (${report.tokenPath})`);
+    console.log(`Bridge:  ${report.bridgeListening ? '✔ active (47651)' : '• inactive (starts on demand)'}`);
+    console.log(`Broker:  ${report.brokerListening ? '✔ active (47652)' : '• inactive (starts on demand)'}`);
+    console.log(`Version: ${report.version}${report.versionWarning ? ` | ✖ ${report.versionWarning}` : report.versions ? ' (server, broker and extension match)' : ''}`);
+    console.log('\nBrowsers:');
     for (const b of report.browsers) {
-      console.log(`  - ${b.name}: ${b.installed ? 'detectado' : 'não encontrado'} | NativeHost: ${b.nativeMessagingInstalled ? '✔' : '✖'}`);
+      console.log(`  - ${b.name}: ${b.installed ? 'detected' : 'not found'} | NativeHost: ${b.nativeMessagingInstalled ? '✔' : '✖'}`);
     }
-    console.log('\nClientes MCP:');
+    console.log('\nMCP clients:');
     for (const c of report.clients) {
-      console.log(`  - ${c.name}: ${c.detected ? 'detectado' : 'ausente'} | Configurado: ${c.configured ? '✔' : '✖'}`);
+      console.log(`  - ${c.name}: ${c.detected ? 'detected' : 'missing'} | Configured: ${c.configured ? '✔' : '✖'}`);
     }
   }
 } else if (command === 'launch') {
   const launched = launchBrowser({ browserId: flags.browser });
-  console.log(`Iniciado ${launched.browser} (${launched.binaryPath}) com extensão em ${launched.extensionDir}`);
+  console.log(`Started ${launched.browser} (${launched.binaryPath}) with the extension from ${launched.extensionDir}`);
 } else {
-  console.error(`Comando desconhecido: ${command}`);
+  console.error(`Unknown command: ${command}`);
   printHelp();
   process.exit(1);
 }

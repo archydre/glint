@@ -26,7 +26,7 @@ export function createActivity({ storage, now = Date.now }) {
       if (!clientId) return;
       await load();
       const known = state.agents[clientId];
-      const next = { name: String(info?.name || known?.name || 'agente').slice(0, 40), group: String(info?.group || known?.group || 'AI').slice(0, 64) };
+      const next = { name: String(info?.name || known?.name || 'agent').slice(0, 40), group: String(info?.group || known?.group || 'AI').slice(0, 64) };
       if (known?.name === next.name && known?.group === next.group) return;
       state.agents[clientId] = next; await save();
     },

@@ -260,7 +260,7 @@ function connectBridge() {
       clearInterval(socket.heartbeat);
       if (bridgeSocket !== socket) return;
       const wasPaired = paired; paired = false;
-      pairingError = event.code === 1008 ? 'Pareamento necessário: execute glint setup ou informe o token local.' : event.code === 1013 ? 'Outro navegador já está conectado.' : null;
+      pairingError = event.code === 1008 ? 'Pairing required: run glint setup or enter the local token.' : event.code === 1013 ? 'Another browser is already connected.' : null;
       if (wasPaired) controller.cancelAll().catch(() => {}); // nobody is waiting for these results any more
       bridgeConnecting = false;
       clearInterval(socket.heartbeat);
@@ -646,7 +646,7 @@ async function handleClientDisconnected(clientId) {
     await setActivityOverlay(chrome.debugger, tabId, {
       active: false,
       mode: 'done',
-      label: `${overlay.groupTitle || 'AI'} · concluído`,
+      label: `${overlay.groupTitle || 'AI'} · done`,
       colorHex: overlay.colorHex,
       glowEnabled: overlay.glowEnabled !== false,
       fadeAfterMs: 1400,
@@ -668,7 +668,7 @@ async function finishSessionTabs(clientId) {
     await setActivityOverlay(chrome.debugger, tabId, {
       active: false,
       mode: 'done',
-      label: `${overlay.groupTitle || 'AI'} · concluído`,
+      label: `${overlay.groupTitle || 'AI'} · done`,
       colorHex: overlay.colorHex,
       glowEnabled: overlay.glowEnabled !== false,
       fadeAfterMs: 1400,
@@ -802,7 +802,7 @@ async function handlePanel(message) {
   }
   if (message.type === 'panel-share') {
     const { agents } = await activity.view();
-    if (!agents[message.client_id]) throw new Error('Esse agente não está mais conectado.');
+    if (!agents[message.client_id]) throw new Error('That agent is no longer connected.');
     await adoptTab(message.tab_id, message.client_id, agents[message.client_id].group);
     return { ok: true };
   }
@@ -810,9 +810,9 @@ async function handlePanel(message) {
   if (message.type === 'panel-pick-cancel') { await stopPick(); picked = null; return { ok: true }; }
   if (message.type === 'panel-send') {
     const text = String(message.text || '').trim().slice(0, 1000);
-    if (!text) throw new Error('Escreva uma mensagem.');
+    if (!text) throw new Error('Write a message.');
     const { agents } = await activity.view();
-    if (!agents[message.client_id]) throw new Error('Esse agente não está mais conectado.');
+    if (!agents[message.client_id]) throw new Error('That agent is no longer connected.');
     const reg = await loadTabRegistry();
     // Without sharing, the agent gets the text but nothing about the page.
     const shared = Number.isInteger(message.tab_id) && reg.has(message.tab_id);
@@ -872,7 +872,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
   await setActivityOverlay(chrome.debugger, tabId, {
     active: false,
     mode: 'standby',
-    label: `${overlay.groupTitle || 'AI'} · em sessão`,
+    label: `${overlay.groupTitle || 'AI'} · in session`,
     colorHex: overlay.colorHex,
     glowEnabled: true,
     fadeAfterMs: 0,

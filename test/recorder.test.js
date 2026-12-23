@@ -28,7 +28,7 @@ test('recordings drop repeated frames, stay bounded and belong to one agent', as
   const recorder = createRecorder({ now: () => clock, limit: 5, render: async (frames, width) => { rendered = frames; return { bytes: new Uint8Array(10), width }; } });
   recorder.start(1, 'a');
   assert.throws(() => recorder.start(1, 'b'), { code: 'RECORDING_ACTIVE' }); assert.throws(() => recorder.start(2, 'a'), { code: 'RECORDING_ACTIVE' });
-  assert.equal(recorder.add(1, 'x', 'Início'), true); assert.equal(recorder.add(1, 'x', null), false); assert.equal(recorder.add(1, 'x', 'Início'), false);
+  assert.equal(recorder.add(1, 'x', 'Start'), true); assert.equal(recorder.add(1, 'x', null), false); assert.equal(recorder.add(1, 'x', 'Start'), false);
   for (let i = 0; i < 10; i++) { clock += 1000; recorder.add(1, `f${i}`, 'c'); }
   const result = await recorder.stop(1);
   assert.equal(result.frames, 5); assert.equal(result.thinned, true);
@@ -45,6 +45,6 @@ test('oversized recordings are reduced and frame times stay readable', async () 
   assert.equal(thin([{ at: 0 }, { at: 1 }, { at: 2 }, { at: 900 }], 3).length, 3);
 });
 test('captions name the target, not the typed text', () => {
-  assert.equal(describeAction({ method: 'act', action: 'click', target: 'Salvar' }), 'Clicou em “Salvar”');
-  assert.equal(describeAction({ method: 'act', action: 'fill', target: 'Nome' }), 'Preencheu “Nome”');
+  assert.equal(describeAction({ method: 'act', action: 'click', target: 'Save' }), 'Clicked “Save”');
+  assert.equal(describeAction({ method: 'act', action: 'fill', target: 'Name' }), 'Filled “Name”');
 });

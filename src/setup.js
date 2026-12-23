@@ -270,24 +270,24 @@ export async function runSetup({
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
     try {
       console.log('\n=== Glint MCP — Setup ===\n');
-      console.log('Navegadores compatíveis (Chromium-based):');
+      console.log('Supported browsers (Chromium-based):');
       allBrowsers.forEach((b, idx) => {
-        const badge = b.installed ? ' [detectado]' : '';
+        const badge = b.installed ? ' [detected]' : '';
         console.log(`  ${idx + 1}. ${b.name}${badge}`);
       });
-      const bAns = await rl.question('\nEscolha os navegadores (números separados por vírgula ou Enter para todos detectados): ');
+      const bAns = await rl.question('\nChoose browsers (comma-separated numbers, or Enter for all detected): ');
       selectedBrowsers = parseSelectionList(bAns, allBrowsers);
 
-      console.log('\nAgentes / Clientes MCP disponíveis:');
+      console.log('\nAvailable agents / MCP clients:');
       allClients.forEach((c, idx) => {
-        const badge = c.detected() ? ' [detectado]' : '';
+        const badge = c.detected() ? ' [detected]' : '';
         console.log(`  ${idx + 1}. ${c.name}${badge}`);
       });
-      const cAns = await rl.question('\nEscolha os clientes (números separados por vírgula ou Enter para todos detectados): ');
+      const cAns = await rl.question('\nChoose clients (comma-separated numbers, or Enter for all detected): ');
       selectedClients = parseSelectionList(cAns, allClients);
 
       if (!silentDebugger && process.platform === 'linux') {
-        const fAns = await rl.question('\nAdicionar --silent-debugger-extension-api nas flags dos navegadores Linux (oculta barra de depuração)? [Y/n]: ');
+        const fAns = await rl.question('\nAdd --silent-debugger-extension-api to the Linux browser flags (hides the debugging bar)? [Y/n]: ');
         enableSilentFlag = !['n', 'no', 'nao', 'não'].includes(fAns.trim().toLowerCase());
       }
     } finally {
@@ -403,7 +403,7 @@ export function launchBrowser({ browserId = null, silentDebugger = true, home = 
   const chosen = (targetId ? browsers.find((b) => b.id === targetId && b.binaryPath) : null)
     || browsers.find((b) => b.binaryPath);
   if (!chosen) {
-    throw new Error('Nenhum navegador Chromium compatível com executável encontrado no PATH.');
+    throw new Error('No supported Chromium browser executable was found in PATH.');
   }
   const extensionDir = path.join(PACKAGE_ROOT, 'extension');
   const args = [`--load-extension=${extensionDir}`];

@@ -14,18 +14,18 @@ const DRAWING = new Set(['act', 'batch', 'screenshot', 'wait_for', 'record']);
 const DIALOG_SAFE = new Set(['console', 'network']);
 
 const ACTION_LABELS = {
-  snapshot: 'lendo estrutura',
-  act: 'interagindo',
-  batch: 'executando lote',
-  wait_for: 'aguardando página',
-  assert: 'verificando',
-  evaluate: 'executando script',
-  extract: 'extraindo dados',
-  storage: 'inspecionando storage',
-  screenshot: 'capturando tela',
-  emulate: 'emulando ambiente',
-  network_mock: 'interceptando rede',
-  cdp: 'executando CDP',
+  snapshot: 'reading structure',
+  act: 'interacting',
+  batch: 'running batch',
+  wait_for: 'waiting for page',
+  assert: 'checking',
+  evaluate: 'running script',
+  extract: 'extracting data',
+  storage: 'inspecting storage',
+  screenshot: 'capturing screen',
+  emulate: 'emulating environment',
+  network_mock: 'intercepting network',
+  cdp: 'running CDP',
 };
 
 export function createController({
@@ -255,7 +255,7 @@ export function createController({
         const hold = latest.holdSession;
         overlay(overlayTabId, {
           active: false, mode: hold ? 'standby' : 'done',
-          label: `${latest.groupTitle || 'AI'} · ${hold ? 'em sessão' : 'concluído'}`,
+          label: `${latest.groupTitle || 'AI'} · ${hold ? 'in session' : 'done'}`,
           colorHex: latest.colorHex, glowEnabled: latest.glowEnabled !== false, fadeAfterMs: hold ? 0 : 1400,
         }).catch(() => {});
       }
@@ -459,7 +459,7 @@ export function createController({
   async function record(p, clientId) {
     if (p.action === 'start') {
       await prepare(p); recorder.start(p.tab_id, clientId, { maxWidth: p.max_width });
-      await recordFrame(p.tab_id, 'Início');
+      await recordFrame(p.tab_id, 'Start');
       if (!recorder.active(p.tab_id)?.frames.length) { recorder.discard(p.tab_id); throw failure('RECORDING_FAILED', 'The page could not be captured.'); }
       return { recording: true, tab_id: p.tab_id };
     }
