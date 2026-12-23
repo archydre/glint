@@ -40,6 +40,8 @@ test('real Chromium extension: AI group, input, frames, diagnostics and report',
   await call('browser_wait', { tab_id, frame_id: frameId, text: 'Frame button' });
   await call('browser_act', { tab_id, frame_id: frameId, action: 'fill', selector: '#frame-input', text: 'Frame value' });
   await call('browser_assert', { tab_id, frame_id: frameId, condition: 'value', selector: '#frame-input', expected: 'Frame value' });
+  await call('browser_act', { tab_id, action: 'focus', selector: '#name' });
+  assert.equal((await call('browser_act', { tab_id, frame_id: frameId, action: 'type_text', selector: '#frame-input', text: ' more' })).value, 'Frame value more');
   await call('browser_act', { tab_id, frame_id: frameId, action: 'click', selector: '#frame-button' });
   await call('browser_assert', { tab_id, frame_id: frameId, text: 'Frame clicked' });
   const file = path.join(directory, 'upload.txt'); await fs.writeFile(file, 'upload fixture');

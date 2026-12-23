@@ -44,6 +44,10 @@ export async function launchHarness(t) {
   frame.listen(0, '0.0.0.0'); await once(frame, 'listening');
   const web = createServer((req, res) => {
     if (req.url === '/api') { res.setHeader('Content-Type', 'application/json'); return res.end('{"real":true}'); }
+    if (req.url === '/hang') return undefined; // never answers, like a long poll
+    if (req.url === '/stream') { res.setHeader('Content-Type', 'text/event-stream'); return res.write('data: 1\n\n'); }
+    if (req.url === '/slow.css') { setTimeout(() => res.end('body{}'), 900); return undefined; }
+    if (req.url === '/slow') { res.setHeader('Content-Type', 'text/html'); return res.end('<link rel="stylesheet" href="/slow.css">' + fixture.replaceAll('FRAME_PORT', frame.address().port)); }
     if (req.url === '/download') { res.setHeader('Content-Disposition', 'attachment; filename="test.txt"'); return res.end('test artifact'); }
     res.setHeader('Content-Type', 'text/html'); res.end(fixture.replaceAll('FRAME_PORT', frame.address().port));
   });
@@ -87,7 +91,8 @@ export async function launchHarness(t) {
     '--headless=new', '--no-sandbox', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--site-per-process',
     '--enable-unsafe-extension-debugging', '--remote-debugging-port=0', `--user-data-dir=${path.join(directory, 'profile')}`,
     ...(/^(chrome|msedge)$/.test(path.basename(binary)) ? [] : [`--disable-extensions-except=${extension}`]), `--load-extension=${extension}`, 'about:blank',
-  ], { stdio: ['ignore', 'ignore', 'pipe'] });
+    // Its own home, so it cannot reach the native host (and pairing token) of a Glint installed on this machine.
+  ], { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, HOME: directory, XDG_CONFIG_HOME: path.join(directory, 'config') } });
   let browserErrors = '';
   browser.stderr.on('data', (data) => { browserErrors += data; });
   let cdp;

@@ -67,12 +67,13 @@ Supported MCP clients auto-configured by `setup`:
 | `browser_tab` | `activate`, `close`, `reload`, `back`, `forward`, `adopt`, `close_group`, `close_mine`, `keep_open`. |
 | `browser_snapshot` | Indented accessibility tree (`button "Save" [e12] disabled`), scoped by `selector`/`uid`, `interactive_only` or `search`. A `uid` stays valid while its element exists. `format: "json"` returns structured nodes. |
 | `browser_find` | Finds elements from a description (`"delete product 123"`, `"search field"`) using words, pt/en synonyms, icons and the surrounding row or section. Returns `uid`s, and says so when there is no clear match. It is a word search, not a model. |
-| `browser_act` | `click`, `right_click`, `double_click`, `triple_click`, `move`, `hover`, `fill`, `type_text`, `press_key`, `select` (by value or visible label), `check`, `uncheck`, `clear`, `focus`, `scroll`, `scroll_into_view`, `drag`, `upload`, `tap`, `swipe`, `pinch`, `navigate`. Waits up to `timeout_ms` (3000) for the element, and returns changes under `page` (`observe`: `summary`, `changes`, `none`). `select` also handles ARIA/select2 lists, and `press_key` accepts `repeat`. Leaving a page with unsaved changes fails with `UNSAVED_CHANGES` unless `discard_changes: true`. |
+| `browser_act` | `click`, `right_click`, `double_click`, `triple_click`, `move`, `hover`, `fill`, `type_text`, `autocomplete`, `press_key`, `select` (by value or visible label), `check`, `uncheck`, `clear`, `focus`, `scroll`, `scroll_into_view`, `drag`, `upload`, `tap`, `swipe`, `pinch`, `navigate`. Waits up to `timeout_ms` (3000) for the element, and returns changes under `page` (`observe`: `summary`, `changes`, `none`). `select` also handles ARIA/select2 lists, and `press_key` accepts `repeat`. `autocomplete` types, waits for the suggestions, clicks `option` and confirms. `by_key: true` makes `fill` and `type_text` send real keyboard events. Leaving a page with unsaved changes fails with `UNSAVED_CHANGES` unless `discard_changes: true`. |
+| `browser_fill_form` | Fills up to 30 fields from `{field: value}` (label, placeholder, name, id, uid or CSS selector) and returns what each field kept, including changes made by the page. Does not submit. |
 | `browser_batch` | Up to 30 ordered actions/waits/assertions in one call without interleaving on that tab. |
-| `browser_wait` / `browser_assert` | Conditions: `text`, `url`, `visible`, `hidden`, `value`, `checked`, `count`, `network`, `network_idle`, `console_clean`, `javascript`; `browser_wait` also accepts `user_message` (up to 55 s). |
+| `browser_wait` / `browser_assert` | Conditions: `text`, `url`, `visible`, `hidden`, `value`, `checked`, `count`, `network`, `network_idle`, `console_clean`, `javascript`; `browser_wait` also accepts `user_message` (up to 55 s). `visible` needs one visible match, `hidden` needs none. `network_idle` ignores long polls and streams, and lists them under `ignored`. A timeout reports what the last check saw. |
 | `browser_extract` | Extracts `text`, `article` (main content without menus or footers),  `html`, `links`, `table` (headers + rows), or `form_values` in a single call. |
 | `browser_storage` | Reads or modifies `localStorage`, `sessionStorage`, or `cookies` (`get`, `set`, `remove`, `clear`), redacting sensitive keys. |
-| `browser_screenshot` | PNG or JPEG capture (viewport, `full_page`, `clip`, or one element), with optional `max_width` and `zoom`. `clip` is relative to the viewport. Masks password/sensitive inputs and hides pointer/edge glow by default. |
+| `browser_screenshot` | PNG or JPEG capture (viewport, `full_page`, `clip`, or one element), with optional `max_width` and `zoom`. `clip` is relative to the viewport. Waits for a loading page (up to 3 s), and `full_page` keeps fixed bars at the page's edges. Masks password/sensitive inputs and hides pointer/edge glow by default. |
 | `browser_record` | `start`, act, `stop`: saves an animated GIF with cursor, captions and agent notes in `~/.local/share/glint/recordings/`. Password fields are masked; other data on the page is visible in the file. One tab, up to 60 frames. |
 | `browser_console` / `browser_network` / `browser_network_body` | Bounded console & network logs and explicit response body inspection with secret redaction. |
 | `browser_evaluate` / `browser_cdp` | Controlled JS evaluation and safe CDP commands. |
@@ -90,6 +91,14 @@ Elements can be targeted by `role` + `name` (with `nth`), `uid`, or `selector`. 
 - **Delivery**: MCP cannot interrupt a model, so your message arrives as `user_messages` with that agent's next tool result, or immediately if it is waiting with `condition: "user_message"`.
 - **Control**: a pause or stop you make in the extension applies to every agent and only you can undo it. `browser_control` affects only the agent that calls it.
 - **Privacy**: typed text is returned to the agent only when the field is not a password/token field and `sensitive` was not set. The history never stores typed text.
+
+### Upgrading to 3.3
+
+- Tabs stay with their agent when the extension reloads, as long as they are still in their group.
+- `type_text` with a target now types in that target. Before, it ignored the target and typed in the focused field.
+- `press_key` Enter now acts like the real key: it can submit a form or add a line to a text area.
+- `visible` and `hidden` consider every match instead of only the first one.
+- The new tools need the new extension: reload it and restart the MCP clients and broker together.
 
 ### Upgrading from 3.0
 
@@ -116,7 +125,7 @@ npm run test:browser
 ```
 
 - `npm run test:unit` runs all unit, grouping, pointer/overlay, broker/lifecycle, setup/Native Messaging, and MCP JSON-RPC tests.
-- `npm run test:browser` launches an isolated headless Chromium instance with a temporary profile and verifies real extension behavior end-to-end. Set `CHROMIUM_BINARY` to run the same tests on another supported browser. Version 3.2.0 was tested on Chromium 155 and on Chrome, Edge and Brave 159, all on Linux. Vivaldi and Opera use the same engine but were not tested. Firefox and Safari are not supported: they have no `chrome.debugger` API.
+- `npm run test:browser` launches an isolated headless Chromium instance with a temporary profile and verifies real extension behavior end-to-end. Set `CHROMIUM_BINARY` to run the same tests on another supported browser. Version 3.3.0 was tested on Chromium and Brave, and 3.2.0 also on Chrome and Edge, all on Linux. Vivaldi and Opera use the same engine but were not tested. Firefox and Safari are not supported: they have no `chrome.debugger` API.
 
 ## Security
 

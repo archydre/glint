@@ -1,7 +1,8 @@
 import { clickAt, movePointer, setActivityOverlay, showPointer } from './pointer.js';
 import { runBatch } from './batch.js';
 import { createReferences, createSnapshots, formatNode } from './snapshot.js';
-import { pickNode } from './locator.js';
+import { matchNodes, pickNode, sameName } from './locator.js';
+import { keyEvent, keyText } from './keys.js';
 import { createRecorder } from './recorder.js';
 import { describeAction } from './labels.js';
 
@@ -10,13 +11,31 @@ export function failure(code, message) { return Object.assign(new Error(message)
 
 const PAUSE_LIMIT_MS = 45000;
 const RETRYABLE = new Set(['ELEMENT_NOT_FOUND', 'ELEMENT_NOT_VISIBLE', 'ELEMENT_OBSTRUCTED', 'ELEMENT_DISABLED', 'ELEMENT_MOVING']);
-const DRAWING = new Set(['act', 'batch', 'screenshot', 'wait_for', 'record']);
+const DRAWING = new Set(['act', 'batch', 'fill_form', 'screenshot', 'wait_for', 'record']);
 const DIALOG_SAFE = new Set(['console', 'network']);
+const OPTION_ROLES = ['option', 'treeitem', 'menuitem', 'menuitemradio'];
+// Requests that say nothing about the page being ready.
+const BACKGROUND_REQUESTS = new Set(['Ping', 'EventSource', 'WebSocket', 'Media', 'Prefetch', 'CSPViolationReport']);
+const LONG_REQUEST_MS = 3000; // still unanswered: a long poll
+const STREAM_MS = 1500; // answered but still open: a stream
+const MAX_FORM_MS = 45000;
+
+// Protocol errors only have a text. Give the known ones the codes that the rest of the controller understands.
+export function protocolError(error) {
+  if (typeof error?.code === 'string') return error;
+  const text = String(error?.message || error);
+  if (/no node (with given id|found)|could not find (node|object) with given id|node is detached|node with given id does not belong/i.test(text)) return failure('STALE_TARGET', 'Element no longer exists; take a fresh snapshot.');
+  if (/does not have a layout object|could not compute (box model|content quads)/i.test(text)) return failure('ELEMENT_NOT_VISIBLE', 'Element is not visible.');
+  if (/cannot find context with specified id|execution context was destroyed/i.test(text)) return failure('STALE_TARGET', 'The page or frame changed in the meantime; take a fresh snapshot.');
+  return error;
+}
+const isShown = function () { const r = this.getBoundingClientRect(); const style = getComputedStyle(this); return Boolean(r.width && r.height && style.visibility !== 'hidden' && style.display !== 'none'); };
 
 const ACTION_LABELS = {
   snapshot: 'reading structure',
   act: 'interacting',
   batch: 'running batch',
+  fill_form: 'filling form',
   wait_for: 'waiting for page',
   assert: 'checking',
   evaluate: 'running script',
@@ -78,7 +97,7 @@ export function createController({
     };
     const timer = setTimeout(() => finish(failure('TIMEOUT', `Browser command ${method} timed out.`)), 30000);
     inFlight.add(entry);
-    Promise.resolve().then(() => api.debugger.sendCommand(target, method, params)).then((value) => finish(null, value), (error) => finish(error));
+    Promise.resolve().then(() => api.debugger.sendCommand(target, method, params)).then((value) => finish(null, value), (error) => finish(protocolError(error)));
   });
   const sessionKey = (target) => `${target.tabId}:${target.sessionId || 'root'}`;
   const wake = () => { for (const resolve of waiters.splice(0)) resolve(); };
@@ -201,7 +220,7 @@ export function createController({
         'frames', 'shadow_dom', 'coordinates', 'mouse', 'keyboard', 'touch', 'upload',
         'downloads', 'dialogs', 'evaluate', 'cdp', 'network_mock', 'emulation', 'batch',
         'tab_groups', 'per_tab_parallel', 'edge_glow', 'extract', 'storage', 'network_idle',
-        'find', 'zoom', 'record', 'role_name_locator', 'auto_wait', 'observe', 'notes', 'user_messages',
+        'find', 'zoom', 'record', 'autocomplete', 'fill_form', 'type_by_key', 'role_name_locator', 'auto_wait', 'observe', 'notes', 'user_messages',
       ],
     };
   }
@@ -442,7 +461,7 @@ export function createController({
     const item = recorder.active(tabId);
     if (!item || dialogs.has(tabId)) return;
     try {
-      const { data } = await screenshot({ tab_id: tabId, hide_pointer: false, hide_overlay: false, hide_glow: true, max_width: Math.max(item.maxWidth, 100) });
+      const { data } = await screenshot({ tab_id: tabId, hide_pointer: false, hide_overlay: false, hide_glow: true, max_width: Math.max(item.maxWidth, 100), settle: false });
       recorder.add(tabId, data, caption, options);
     } catch {}
   }
@@ -484,10 +503,40 @@ export function createController({
       try {
         const ref = await resolve(p);
         return { ref, position: needPoint ? await point(p, ref, { allowMoving: expired }) : null };
-      } catch (error) { if (expired || !RETRYABLE.has(error.code)) throw error; }
+      } catch (error) { if (expired || !(RETRYABLE.has(error.code) || (error.code === 'STALE_TARGET' && !p.uid))) throw error; }
       await sleep(p.role || p.name ? 200 : 100);
     }
   }
+  // For steps that are safe to repeat: if the element is replaced meanwhile, find it again. A uid means that exact element.
+  async function onElement(p, check, fn) {
+    const deadline = Date.now() + (p.timeout_ms ?? 3000);
+    for (;;) {
+      const { ref } = await locate({ ...p, timeout_ms: Math.max(0, deadline - Date.now()) }, check, { needPoint: false });
+      if (!ref) throw failure('INVALID_ARGUMENT', `${p.action} requires an element.`);
+      try { return await fn(ref); }
+      catch (error) { if (error.code !== 'STALE_TARGET' || p.uid || Date.now() >= deadline) throw error; }
+    }
+  }
+  async function press(tabId, key, { modifiers = 0, check = async () => {} } = {}) {
+    const target = { tabId };
+    const event = { ...keyEvent(key), modifiers };
+    const text = modifiers ? undefined : keyText(event.key);
+    heldKeys.set(tabId, [event]);
+    try {
+      await command(target, 'Input.dispatchKeyEvent', { ...event, type: 'keyDown', ...(text ? { text, unmodifiedText: text } : {}) });
+      await check();
+    } finally { await command(target, 'Input.dispatchKeyEvent', { ...event, type: 'keyUp' }); heldKeys.delete(tabId); }
+  }
+  async function write(p, text, check, byKey = p.by_key) {
+    if (!byKey) { await command({ tabId: p.tab_id }, 'Input.insertText', { text }); return; }
+    for (const key of text.replace(/\r\n?/g, '\n')) { await check(); await press(p.tab_id, key, { check }); }
+  }
+  async function eraseFocused(tabId) {
+    await press(tabId, 'a', { modifiers: 2 });
+    await press(tabId, 'Backspace');
+  }
+  const readValue = (ref) => call(ref, function () { return 'value' in this ? this.value : this.textContent; }).catch(() => undefined);
+  const shorten = (value) => value.length > 200 ? `${value.slice(0, 200)}…` : value;
   const isSensitiveField = function () {
     const text = [this.type, this.name, this.id, this.autocomplete, this.placeholder, this.getAttribute?.('aria-label'), this.labels?.[0]?.innerText].join(' ');
     return Boolean(this.hasAttribute?.('data-ai-sensitive')) || /passw|senha|secret|token|credential|api.?key|one-time-code|cc-(number|csc)|cvv|\botp\b/i.test(text);
@@ -504,7 +553,7 @@ export function createController({
   }.toString()})()` }).catch(() => null))?.value || [];
   async function observeStart(p) {
     const tab = await api.tabs.get(p.tab_id);
-    const mark = { at: Date.now(), url: tab.url, title: tab.title, messages: await readMessages(p.tab_id), errors: consoleErrors.get(p.tab_id)?.total || 0, inflight: new Set(inflightRequests.get(p.tab_id) || []) };
+    const mark = { at: Date.now(), url: tab.url, title: tab.title, messages: await readMessages(p.tab_id), errors: consoleErrors.get(p.tab_id)?.total || 0, inflight: new Set(inflightRequests.get(p.tab_id)?.keys()) };
     if (p.observe === 'changes') mark.nodes = await snapshots.collect({ tab_id: p.tab_id });
     return mark;
   }
@@ -514,7 +563,7 @@ export function createController({
     do {
       await sleep(80); await check();
       tab = await api.tabs.get(p.tab_id);
-      const started = [...(inflightRequests.get(p.tab_id) || [])].some((id) => !mark.inflight.has(id));
+      const started = [...(inflightRequests.get(p.tab_id) || [])].some(([id, request]) => !mark.inflight.has(id) && !request.background);
       if (tab.status !== 'loading' && !started && Date.now() - (lastNetworkActivity.get(p.tab_id) || 0) > 120 && Date.now() - mark.at > 150) break;
     } while (Date.now() < settleBy);
     const page = {};
@@ -552,7 +601,7 @@ export function createController({
       steps: following ? (options.steps || 8) : (options.buttons ? 6 : 1),
     });
     const allowedActions = [
-      'move', 'hover', 'click', 'right_click', 'double_click', 'triple_click', 'fill', 'type_text',
+      'move', 'hover', 'click', 'right_click', 'double_click', 'triple_click', 'fill', 'type_text', 'autocomplete',
       'press_key', 'scroll', 'scroll_into_view', 'clear', 'focus', 'navigate',
       'drag', 'select', 'check', 'uncheck', 'upload', 'tap', 'swipe', 'pinch',
     ];
@@ -561,47 +610,58 @@ export function createController({
     const target = { tabId: p.tab_id };
     const action = p.action;
     if (action === 'navigate') { const url = webUrl(p.url); await leave(p, () => api.tabs.update(p.tab_id, { url })); return { action }; }
+    if (action === 'type_text' && (p.uid || p.selector || p.role || p.name)) {
+      const focusTarget = (ref) => call(ref, function () {
+        const active = () => { let e = document.activeElement; while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement; return e; };
+        if (!('value' in this) && !this.isContentEditable) throw new Error('Target is not editable.');
+        if (active() === this) return true; // keep the caret where it is
+        this.focus();
+        // Typing continues what is already there.
+        if (this.isContentEditable) getSelection().selectAllChildren(this), getSelection().collapseToEnd();
+        else try { this.setSelectionRange(this.value.length, this.value.length); } catch {}
+        return active() === this;
+      });
+      const { ref, sensitive } = await onElement(p, check, async (ref) => {
+        const top = !ref.target.sessionId && (await frames(p.tab_id)).find((frame) => frame.frame_id === ref.frame_id)?.parent_id == null;
+        // Inside a frame only a real click moves the keyboard there.
+        if (!top || !(await focusTarget(ref))) {
+          const at = await point(p, ref);
+          await clickAt(api.debugger, p.tab_id, at.x, at.y, 80, pointerOptions);
+          if (!(await focusTarget(ref))) throw failure('ELEMENT_ERROR', 'Target did not take the keyboard focus.');
+        }
+        return { ref, sensitive: Boolean(p.sensitive) || await call(ref, isSensitiveField) };
+      });
+      if (sensitive) await call(ref, function () { this.setAttribute('data-ai-sensitive', 'true'); });
+      await write(p, p.text || '', check);
+      const value = sensitive ? undefined : await readValue(ref);
+      return { action, sensitive, ...(typeof value === 'string' ? { value: shorten(value) } : {}) };
+    }
     if (action === 'type_text') {
       // Unknown focus (for example inside another frame) counts as sensitive.
       const focus = await evaluate({ tab_id: p.tab_id, expression: `(()=>{let e=document.activeElement;while(e?.shadowRoot?.activeElement)e=e.shadowRoot.activeElement;return !e||e===document.body||e.tagName==='IFRAME'?true:(${isSensitiveField.toString()}).call(e)})()` }).catch(() => null);
-      await command(target, 'Input.insertText', { text: p.text || '' });
+      await write(p, p.text || '', check);
       return { action, sensitive: Boolean(p.sensitive) || focus?.value !== false };
     }
     if (action === 'press_key') {
-      const codes = { Enter: 13, Tab: 9, Escape: 27, Backspace: 8, Delete: 46, ArrowDown: 40, ArrowUp: 38, ArrowLeft: 37, ArrowRight: 39, ' ': 32, Home: 36, End: 35, PageUp: 33, PageDown: 34 };
       const modifiers = (p.modifiers || []).reduce((n, m) => n | ({ Alt: 1, Control: 2, Meta: 4, Shift: 8 }[m] || 0), 0);
-      const key = p.key === 'Space' ? ' ' : p.key;
-      if (!key) throw failure('INVALID_ARGUMENT', 'A key is required.');
-      const event = { key, code: key.length === 1 && /[a-z]/i.test(key) ? `Key${key.toUpperCase()}` : key.length === 1 && /\d/.test(key) ? `Digit${key}` : key === ' ' ? 'Space' : key,
-        windowsVirtualKeyCode: codes[key] || (key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0), modifiers };
-      for (let press = 0; press < (p.repeat || 1); press++) {
-      if (press) await check();
-      heldKeys.set(p.tab_id, [event]);
-      try {
-        await command(target, 'Input.dispatchKeyEvent', { ...event, type: 'keyDown', ...(key.length === 1 && !modifiers ? { text: key, unmodifiedText: key } : {}) });
-        await check();
-      } finally { await command(target, 'Input.dispatchKeyEvent', { ...event, type: 'keyUp' }); heldKeys.delete(p.tab_id); }
-      }
+      if (!p.key) throw failure('INVALID_ARGUMENT', 'A key is required.');
+      for (let count = 0; count < (p.repeat || 1); count++) { if (count) await check(); await press(p.tab_id, p.key, { modifiers, check }); }
       return { action };
     }
     if (action === 'upload') {
-      const { ref } = await locate(p, check, { needPoint: false }); if (!ref) throw failure('INVALID_ARGUMENT', 'Upload requires an element.');
-      await command(ref.target, 'DOM.setFileInputFiles', { backendNodeId: ref.backendNodeId, files: p.files });
+      await onElement(p, check, (ref) => command(ref.target, 'DOM.setFileInputFiles', { backendNodeId: ref.backendNodeId, files: p.files }));
       return { action, files_count: p.files.length };
     }
     if (action === 'scroll_into_view') {
-      const { ref } = await locate(p, check, { needPoint: false }); if (!ref) throw failure('INVALID_ARGUMENT', 'scroll_into_view requires uid or selector.');
-      await command(ref.target, 'DOM.scrollIntoViewIfNeeded', { backendNodeId: ref.backendNodeId });
+      await onElement(p, check, (ref) => command(ref.target, 'DOM.scrollIntoViewIfNeeded', { backendNodeId: ref.backendNodeId }));
       return { action };
     }
     if (action === 'focus') {
-      const { ref } = await locate(p, check, { needPoint: false }); if (!ref) throw failure('INVALID_ARGUMENT', 'focus requires uid or selector.');
-      await call(ref, function () { this.focus(); return true; });
+      await onElement(p, check, (ref) => call(ref, function () { this.focus(); return true; }));
       return { action };
     }
     if (action === 'clear') {
-      const { ref } = await locate(p, check, { needPoint: false }); if (!ref) throw failure('INVALID_ARGUMENT', 'clear requires uid or selector.');
-      await call(ref, function () {
+      await onElement(p, check, (ref) => call(ref, function () {
         if ('value' in this) {
           this.focus();
           this.value = '';
@@ -612,10 +672,11 @@ export function createController({
           this.textContent = '';
           this.dispatchEvent(new Event('input', { bubbles: true }));
         } else throw new Error('Target is not editable.');
-      });
+      }));
       return { action };
     }
 
+    if (action === 'autocomplete') return autocomplete(p, check, pointerOptions);
     if (action === 'select') return select(p, check, pointerOptions);
     const anywhere = action === 'scroll' && !p.uid && !p.selector && !p.role && !p.name && p.x === undefined;
     let { ref, position } = anywhere ? { ref: null, position: { x: 300, y: 300 } } : await locate(p, check);
@@ -675,7 +736,19 @@ export function createController({
     }
     if (action === 'check' || action === 'uncheck') {
       if (!ref) throw failure('INVALID_ARGUMENT', 'Checkbox requires an element.');
-      if (await call(ref, function () { return this.checked; }) === (action === 'check')) return { action, unchanged: true };
+      if (await call(ref, function () { return 'checked' in this ? this.checked : this.getAttribute('aria-checked') === 'true'; }) === (action === 'check')) return { action, unchanged: true };
+    }
+    if (action === 'fill' && ref) {
+      // Date, time, color and range fields ignore typed text, and clicking them may open a native picker.
+      const set = await call(ref, function (text) {
+        if (!(this instanceof HTMLInputElement) || !['date', 'time', 'datetime-local', 'month', 'week', 'color', 'range'].includes(this.type)) return null;
+        this.focus();
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(this, text);
+        if (text && !this.value) throw new Error(`A ${this.type} field did not accept that text; use the HTML format, such as ${{ date: '2001-12-31', time: '23:59', 'datetime-local': '2001-12-31T23:59', month: '2001-12', week: '2001-W52' }[this.type] || '#112233'}.`);
+        this.dispatchEvent(new Event('input', { bubbles: true })); this.dispatchEvent(new Event('change', { bubbles: true }));
+        return this.value;
+      }, [p.text || '']);
+      if (set !== null) { const sensitive = Boolean(p.sensitive) || await call(ref, isSensitiveField); return { action, sensitive, ...(sensitive ? {} : { value: set }) }; }
     }
     await clickAt(api.debugger, p.tab_id, position.x, position.y, 80, { ...pointerOptions, button: action === 'right_click' ? 'right' : 'left', clickCount: { double_click: 2, triple_click: 3 }[action] || 1 });
     if (action === 'fill') {
@@ -686,13 +759,10 @@ export function createController({
         if (sensitive) this.setAttribute('data-ai-sensitive', 'true');
         this.focus(); this.select?.();
       }, [sensitive]);
-      await command(target, 'Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: 2 });
-      await command(target, 'Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: 2 });
-      await command(target, 'Input.dispatchKeyEvent', { type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
-      await command(target, 'Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
-      await command(target, 'Input.insertText', { text: p.text || '' });
-      const value = sensitive ? undefined : await call(ref, function () { return 'value' in this ? this.value : this.textContent; }).catch(() => undefined);
-      return { action, sensitive, ...(typeof value === 'string' ? { value: value.length > 200 ? `${value.slice(0, 200)}…` : value } : {}) };
+      await eraseFocused(p.tab_id);
+      await write(p, p.text || '', check);
+      const value = sensitive ? undefined : await readValue(ref);
+      return { action, sensitive, ...(typeof value === 'string' ? { value: shorten(value) } : {}) };
     }
     return { action };
   }
@@ -721,7 +791,7 @@ export function createController({
     const click = async (at) => clickAt(api.debugger, p.tab_id, at.x, at.y, 80, pointerOptions);
     const findOption = async () => {
       const { nodes } = await snapshots.collect({ tab_id: p.tab_id, frame_id: p.frame_id });
-      return pickNode(nodes.filter((node) => ['option', 'treeitem', 'menuitem', 'menuitemradio'].includes(node.role)), { name: wanted[0], nth: p.nth });
+      return pickNode(nodes.filter((node) => OPTION_ROLES.includes(node.role)), { name: wanted[0], nth: p.nth });
     };
     const { position } = await locate(p, check);
     if (await call(ref, function () { return this.getAttribute('aria-expanded') !== 'true'; })) await click(position);
@@ -746,17 +816,205 @@ export function createController({
       return { action: 'select', selected: [option.name] };
     }
   }
+  // Lists without ARIA roles only expose their text: use the element around it.
+  async function elementAround(tabId, uid) {
+    const ref = references.get(tabId, uid);
+    if (!ref) throw failure('STALE_TARGET', 'The suggestion is gone.');
+    const { object } = await command(ref.target, 'DOM.resolveNode', { backendNodeId: ref.backendNodeId, objectGroup: 'ai' });
+    const { result } = await command(ref.target, 'Runtime.callFunctionOn', { objectId: object.objectId, functionDeclaration: 'function(){return this.nodeType===1?this:this.parentElement}', objectGroup: 'ai' });
+    if (!result?.objectId) throw failure('STALE_TARGET', 'The suggestion is gone.');
+    const { node } = await command(ref.target, 'DOM.describeNode', { objectId: result.objectId });
+    return references.register(tabId, { ...ref, backendNodeId: node.backendNodeId });
+  }
+  // Type, wait for the suggestions, choose one and check that the list accepted it.
+  async function autocomplete(p, check, pointerOptions) {
+    const click = (at) => clickAt(api.debugger, p.tab_id, at.x, at.y, 80, pointerOptions);
+    const { ref, position } = await locate(p, check);
+    if (!ref) throw failure('INVALID_ARGUMENT', 'autocomplete requires an element.');
+    const sensitive = Boolean(p.sensitive) || await call(ref, isSensitiveField);
+    await click(position);
+    await call(ref, function (sensitive) {
+      const editable = (el) => el && (['INPUT', 'TEXTAREA'].includes(el.tagName) || el.isContentEditable);
+      const field = [this, this.querySelector?.('input,textarea,[contenteditable=true]'), document.activeElement].find(editable);
+      if (!field) throw new Error('Target is not editable.');
+      if (sensitive) field.setAttribute('data-ai-sensitive', 'true');
+      field.focus();
+    }, [sensitive]);
+    await eraseFocused(p.tab_id);
+    const collect = async () => (await snapshots.collect({ tab_id: p.tab_id, frame_id: p.frame_id })).nodes;
+    const known = new Set((await collect()).map((node) => node.uid));
+    await write(p, p.text || '', check, true);
+    const wanted = p.option ?? p.text;
+    const usable = (uid) => call(references.get(p.tab_id, uid), function () {
+      const el = this.nodeType === 1 ? this : this.parentElement; const field = document.activeElement;
+      if (!el || el.tagName === 'OPTION' || field?.contains(el) || el.getRootNode().host === field || el.closest('[role=status],[role=alert],[aria-live]')) return false;
+      const r = el.getBoundingClientRect(); return Boolean(r.width && r.height && getComputedStyle(el).visibility !== 'hidden');
+    }).catch(() => false);
+    const filter = async (nodes) => { const kept = []; for (const node of nodes.slice(0, 30)) if (await usable(node.uid)) kept.push(node); return kept; };
+    const deadline = Date.now() + (p.timeout_ms ?? 5000);
+    let options = []; let matches = []; let signature = ''; let since = Date.now();
+    for (;;) {
+      await check();
+      const nodes = await collect();
+      options = await filter(nodes.filter((node) => OPTION_ROLES.includes(node.role)));
+      matches = matchNodes(options, { name: wanted });
+      const fresh = options.filter((node) => !known.has(node.uid));
+      // No match among real options: the list may have no roles, and those found may belong to another open list.
+      if (!matches.length && !fresh.length) {
+        options = await filter(nodes.filter((node) => node.role === 'StaticText' && !known.has(node.uid)));
+        matches = matchNodes(options, { name: wanted });
+      } else if (fresh.length) options = fresh;
+      const current = matches.map((node) => node.uid).join();
+      if (current !== signature) { signature = current; since = Date.now(); }
+      const chosen = p.option_nth ? matches[p.option_nth - 1] : matches.length === 1 ? matches[0] : null;
+      // Suggestions change while they load, so anything but an exact name must hold still first.
+      if (chosen && (sameName(chosen.name, wanted) || Date.now() - since >= 400)) {
+        try {
+          const uid = await elementAround(p.tab_id, chosen.uid);
+          const found = await locate({ tab_id: p.tab_id, uid, timeout_ms: 1000 }, check);
+          await click(found.position);
+          let open = true;
+          for (const until = Date.now() + 1000; open && Date.now() < until; await sleep(80)) open = await call(found.ref, isShown).catch(() => false);
+          const value = sensitive ? undefined : await readValue(ref);
+          return { action: 'autocomplete', selected: [chosen.name], list_closed: !open, sensitive, ...(typeof value === 'string' ? { value: shorten(value) } : {}) };
+        } catch (error) { if (!['STALE_TARGET', ...RETRYABLE].includes(error.code) || Date.now() >= deadline) throw error; }
+      }
+      if (Date.now() >= deadline || (matches.length > 1 && !chosen && Date.now() - since >= 800)) break;
+      await sleep(120);
+    }
+    // Returned instead of thrown: the text was typed, so the caller needs to know what the field looks like.
+    const error = matches.length > 1 ? { code: 'AMBIGUOUS_TARGET', message: `${matches.length} suggestions match ${JSON.stringify(wanted)}. Repeat with option (exact name) or option_nth.` }
+      : { code: 'ELEMENT_NOT_FOUND', message: `No suggestion matches ${JSON.stringify(wanted)}. The text was typed but nothing was chosen.` };
+    const value = sensitive ? undefined : await readValue(ref);
+    return { action: 'autocomplete', passed: false, error, sensitive, suggestions: (matches.length ? matches : options).slice(0, 10).map((node) => node.name), ...(typeof value === 'string' ? { value: shorten(value) } : {}) };
+  }
+
+  const FORM_ROLES = new Set(['textbox', 'searchbox', 'combobox', 'spinbutton', 'checkbox', 'radio', 'switch', 'listbox', 'slider', 'date', 'inputtime', 'colorwell']);
+  // A form field by uid, by CSS selector (starting with #, . or [), or by its label, placeholder, name or id.
+  async function findField(p, key, check, timeout) {
+    const deadline = Date.now() + timeout;
+    if (/^e\d+(_\d+)?$/.test(key)) { const ref = references.get(p.tab_id, key); if (!ref) throw failure('STALE_TARGET', 'Unknown or stale uid; take a fresh browser_snapshot.'); return key; }
+    const register = async (selector) => references.register(p.tab_id, await resolve({ tab_id: p.tab_id, frame_id: p.frame_id, selector }));
+    for (;;) {
+      await check();
+      try {
+        if (/^[#.[]/.test(key)) return await register(key);
+        const { nodes } = await snapshots.collect({ tab_id: p.tab_id, frame_id: p.frame_id });
+        const fields = nodes.filter((node) => FORM_ROLES.has(node.role.toLowerCase()));
+        try { return pickNode(fields, { name: key }).uid; }
+        catch (error) {
+          if (error.code !== 'ELEMENT_NOT_FOUND') throw error;
+          const quoted = JSON.stringify(key); // also covers date and time fields, which expose only their parts
+          const byLabel = await evaluate({ tab_id: p.tab_id, frame_id: p.frame_id, expression: `(${function (key) {
+            const text = (value) => String(value || '').replace(/\s+/g, ' ').trim().toLowerCase();
+            const hits = [...document.querySelectorAll('input:not([type=hidden]),select,textarea')].filter((el) => [...(el.labels || [])].some((label) => text(label.innerText) === text(key)));
+            if (hits.length !== 1) return false;
+            document.querySelectorAll('[data-glint-field]').forEach((el) => el.removeAttribute('data-glint-field')); hits[0].setAttribute('data-glint-field', ''); return true;
+          }.toString()})(${quoted})` });
+          if (!byLabel.value) return await register(`[name=${quoted}],[id=${quoted}]`).catch(() => { throw error; });
+          try { return await register('[data-glint-field]'); }
+          finally { await evaluate({ tab_id: p.tab_id, frame_id: p.frame_id, expression: 'document.querySelector("[data-glint-field]")?.removeAttribute("data-glint-field")' }).catch(() => {}); }
+        }
+      } catch (error) { if (!['ELEMENT_NOT_FOUND', 'STALE_TARGET'].includes(error.code) || Date.now() >= deadline) throw error; }
+      await sleep(200);
+    }
+  }
+  const fieldState = (ref) => call(ref, function () {
+    const role = this.getAttribute('role'); const type = this.type;
+    if (type === 'file') return { kind: 'file' };
+    if (['checkbox', 'radio'].includes(type) || ['checkbox', 'radio', 'switch'].includes(role)) return { kind: 'check', value: 'checked' in this ? this.checked : this.getAttribute('aria-checked') === 'true' };
+    if (this instanceof HTMLSelectElement) return { kind: 'select', value: [...this.selectedOptions].map((option) => option.textContent.trim()).join(', ') };
+    const editable = ['INPUT', 'TEXTAREA'].includes(this.tagName) || this.isContentEditable;
+    const suggests = role === 'combobox' || ['list', 'both'].includes(this.getAttribute('aria-autocomplete'));
+    return { kind: suggests ? (editable && !this.readOnly ? 'autocomplete' : 'select') : 'text', value: 'value' in this ? this.value : this.innerText.trim() };
+  });
+  // Fills every field it can, then reads them all back: pages often reformat or clear what was typed.
+  async function fillForm(p, check, meta) {
+    const started = Date.now();
+    const fields = {}; const filled = [];
+    const deadline = started + MAX_FORM_MS;
+    for (const [key, wanted] of Object.entries(p.fields)) {
+      let result;
+      try {
+        await check();
+        if (Date.now() > deadline) throw failure('NOT_FILLED', 'Time ran out before this field.');
+        const uid = await findField(p, key, check, p.timeout_ms ?? 3000);
+        const { kind } = await fieldState(references.get(p.tab_id, uid));
+        if (kind === 'file') throw failure('INVALID_ARGUMENT', 'Use browser_act upload for file fields.');
+        if ((kind === 'check') !== (typeof wanted === 'boolean')) throw failure('INVALID_ARGUMENT', kind === 'check' ? 'This field takes true or false.' : 'This field takes text.');
+        const action = { check: wanted ? 'check' : 'uncheck', select: 'select', autocomplete: 'autocomplete', text: 'fill' }[kind];
+        result = await dispatch('act', { tab_id: p.tab_id, allow_existing: p.allow_existing, uid, action, sensitive: p.sensitive, observe: 'none', timeout_ms: p.timeout_ms, ...(kind === 'check' ? {} : { text: String(wanted) }) }, check, meta);
+        filled.push({ key, uid, wanted, kind });
+        fields[key] = { sensitive: kind === 'text' || kind === 'autocomplete' ? result.sensitive : false, ...(result.passed === false ? { error: result.error, ...(result.suggestions?.length ? { suggestions: result.suggestions } : {}) } : {}) };
+      } catch (error) {
+        if (['CANCELLED', 'USER_STOPPED', 'USER_PAUSED', 'PAUSED', 'DIALOG_OPEN'].includes(error.code)) throw error;
+        fields[key] = { error: { code: error.code || 'BROWSER_ERROR', message: sanitize(error.message) } };
+        if (error.code === 'NOT_FILLED') fields[key].skipped = true;
+      }
+    }
+    await sleep(100);
+    for (const { key, uid, wanted, kind } of filled) {
+      if (fields[key].sensitive) { fields[key].filled = true; continue; }
+      const read = async () => { const ref = references.get(p.tab_id, uid); if (!ref) throw failure('STALE_TARGET', 'gone'); return fieldState(ref); };
+      const state = await read().catch(async () => fieldState(references.get(p.tab_id, await findField(p, key, check, 0)))).catch(() => null);
+      if (!state) { fields[key].error ||= { code: 'STALE_TARGET', message: 'The field was filled but is no longer on the page.' }; continue; }
+      fields[key].value = typeof state.value === 'string' ? shorten(sanitize(state.value)) : state.value;
+      const expected = kind === 'check' ? wanted : String(wanted);
+      if (!fields[key].error && (kind === 'check' ? state.value !== expected : kind !== 'select' && state.value !== expected)) fields[key].changed_by_page = true;
+      if (kind === 'check' && state.value !== expected) fields[key].error ||= { code: 'ELEMENT_ERROR', message: 'The page did not keep this choice.' };
+    }
+    return { passed: Object.values(fields).every((field) => !field.error), fields };
+  }
+  // How many elements match, and how many of them the user can see.
+  async function countShown(p) {
+    if (p.uid) {
+      const ref = references.get(p.tab_id, p.uid);
+      if (!ref) throw failure('STALE_TARGET', 'Unknown uid, or the page has navigated since; take a fresh browser_snapshot.');
+      try { return { matched: 1, visible: await call(ref, isShown) ? 1 : 0 }; }
+      catch (error) {
+        if (error.code !== 'STALE_TARGET') throw error;
+        await sleep(100); // a navigation drops the uid, and then nothing is known about it
+        if (!references.get(p.tab_id, p.uid)) throw error;
+        return { matched: 0, visible: 0 };
+      }
+    }
+    if (p.selector) {
+      const { value } = await evaluate({ ...p, expression: `(${function (selector, shown) {
+        const found = [];
+        const visit = (root) => { found.push(...root.querySelectorAll(selector)); for (const el of root.querySelectorAll('*')) if (el.shadowRoot) visit(el.shadowRoot); };
+        visit(document);
+        return { matched: found.length, visible: found.filter((el) => shown.call(el)).length };
+      }.toString()})(${JSON.stringify(p.selector)},${isShown.toString()})` });
+      return value;
+    }
+    const { nodes } = await snapshots.collect(p);
+    let matches = matchNodes(nodes, p);
+    if (p.nth !== undefined) matches = matches.slice(p.nth - 1, p.nth);
+    let visible = 0;
+    for (let i = 0; i < matches.length; i += 25) visible += (await Promise.all(matches.slice(i, i + 25).map((node) => call(references.get(p.tab_id, node.uid), isShown).catch((error) => { if (error.code !== 'STALE_TARGET') throw error; return false; })))).filter(Boolean).length;
+    return { matched: matches.length, visible };
+  }
+  // Long polls and streams never end, so they do not count as the page still loading.
+  function networkState(tabId) {
+    const now = Date.now(); const busy = []; const ignored = [];
+    for (const request of inflightRequests.get(tabId)?.values() || []) {
+      const open = request.background || (request.answeredAt ? now - request.answeredAt >= STREAM_MS : now - request.at >= LONG_REQUEST_MS);
+      (open ? ignored : busy).push(sanitize(request.url).slice(0, 120));
+    }
+    return { busy, ignored };
+  }
   async function condition(p) {
-    if (p.condition === 'url') return { passed: (await api.tabs.get(p.tab_id)).url.includes(p.text ?? p.expected ?? '') };
+    if (p.condition === 'url') { const { url } = await api.tabs.get(p.tab_id); return { passed: url.includes(p.text ?? p.expected ?? ''), actual: sanitize(url) }; }
     if (p.condition === 'network') {
       const entries = (await diagnostics('network', p)).requests;
-      return { passed: entries.some((e) => (!p.text || e.url.includes(p.text)) && (p.status === undefined || e.status === p.status)) };
+      const matching = entries.filter((e) => !p.text || e.url.includes(p.text));
+      return { passed: matching.some((e) => p.status === undefined || e.status === p.status), requests: matching.length, statuses: [...new Set(matching.map((e) => e.status))].slice(0, 5) };
     }
     if (p.condition === 'network_idle') {
-      const inflight = inflightRequests.get(p.tab_id)?.size || 0;
+      const { busy, ignored } = networkState(p.tab_id);
       const lastAt = lastNetworkActivity.get(p.tab_id) || 0;
       const idleMs = Math.max(100, Math.min(10000, Number(p.idle_ms) || 500));
-      return { passed: inflight === 0 && (Date.now() - lastAt >= idleMs), inflight };
+      return { passed: busy.length === 0 && (Date.now() - lastAt >= idleMs), inflight: busy.length, ...(busy.length ? { busy: busy.slice(0, 5) } : {}), ...(ignored.length ? { ignored: ignored.slice(0, 5) } : {}) };
     }
     if (p.condition === 'console_clean') {
       const entries = (await diagnostics('console', { ...p, level: 'error', limit: 20 })).entries;
@@ -772,36 +1030,83 @@ export function createController({
       return { passed: result.value === p.expected, actual: result.value };
     }
     if (p.condition === 'user_message') return { passed: messages.has(p.client_id) };
-    let ref;
-    try { ref = await resolve(p); }
-    catch (error) { if (error.code === 'ELEMENT_NOT_FOUND' && p.condition === 'hidden') return { passed: true }; throw error; }
+    if (p.condition === 'visible' || p.condition === 'hidden') {
+      if (!p.uid && !p.selector && !p.role && !p.name) throw failure('INVALID_ARGUMENT', 'Element condition requires uid, selector or role/name.');
+      const counts = await countShown(p);
+      return { passed: p.condition === 'hidden' ? !counts.visible : counts.visible > 0, actual: counts.visible > 0, ...counts };
+    }
+    const ref = await resolve(p);
     if (!ref) throw failure('INVALID_ARGUMENT', 'Element condition requires uid or selector.');
-    const actual = await call(ref, function (kind) {
-      if (kind === 'checked') return Boolean(this.checked);
-      if (kind === 'value') return this.value;
-      const r = this.getBoundingClientRect(); return Boolean(r.width && r.height && getComputedStyle(this).visibility !== 'hidden' && getComputedStyle(this).display !== 'none');
-    }, [p.condition]);
-    return { passed: p.condition === 'hidden' ? !actual : p.condition === 'value' || p.condition === 'checked' ? actual === p.expected : Boolean(actual), actual };
+    const actual = await call(ref, function (kind) { return kind === 'checked' ? Boolean(this.checked) : this.value; }, [p.condition]);
+    return { passed: actual === p.expected, actual: p.condition === 'value' && await call(ref, isSensitiveField) ? '[redacted]' : actual };
+  }
+  // What the last check saw, so a timeout says why.
+  function explain(p, last, error) {
+    if (error) return ` ${sanitize(error.message)}`;
+    if (!last) return '';
+    const brief = (value) => { const text = JSON.stringify(value) ?? 'undefined'; return sanitize(text.length > 160 ? `${text.slice(0, 160)}…` : text); };
+    if (last.matched !== undefined) return ` Last check: ${last.matched} element${last.matched === 1 ? '' : 's'} matched, ${last.visible} visible.`;
+    if (p.condition === 'network_idle') return last.busy ? ` Still loading: ${last.busy.join(', ')}.` : ' Requests kept starting; try a shorter idle_ms or wait for an element instead.';
+    if (p.condition === 'network') return ` Last check: ${last.requests} matching request${last.requests === 1 ? '' : 's'}${last.requests ? `, status ${last.statuses.join(', ')}` : ''}.`;
+    if (p.condition === 'console_clean') return ` Last check: ${last.error_count} error(s), such as ${brief(last.errors[0]?.text)}.`;
+    if (p.condition === 'text' || !p.condition) return ' The page is readable but does not contain that text.';
+    return ` Last value: ${brief(last.actual)}.`;
   }
   async function wait(p, check) {
     await prepare(p);
     const start = Date.now();
-    let last;
+    let last; let lastError;
     while (Date.now() - start < (p.timeout_ms || 5000)) {
       await check();
-      try { last = await condition(p); if (last.passed) return { ...last, found: true }; }
-      catch (error) { if (!['ELEMENT_NOT_FOUND', 'STALE_TARGET'].includes(error.code)) throw error; }
+      try { last = await condition(p); lastError = null; if (last.passed) return { ...last, found: true }; }
+      // A uid never comes back, so waiting for it is pointless.
+      catch (error) { if (!['ELEMENT_NOT_FOUND', 'STALE_TARGET'].includes(error.code) || (error.code === 'STALE_TARGET' && p.uid)) throw error; lastError = error; }
       await sleep(p.role || p.name || p.condition === 'user_message' ? 250 : 100);
     }
     if (p.condition === 'user_message') return { found: false, hint: 'No message yet; wait again if you still need the user.' };
-    throw failure('TIMEOUT', `Condition ${p.condition || 'text'} did not become true within ${p.timeout_ms || 5000}ms.`);
+    throw failure('TIMEOUT', `Condition ${p.condition || 'text'} did not become true within ${p.timeout_ms || 5000}ms.${explain(p, last, lastError)}`);
+  }
+  // A page that is still loading gives half-drawn images.
+  async function settlePage(tabId) {
+    const until = Date.now() + 3000;
+    while ((await api.tabs.get(tabId)).status === 'loading') { if (Date.now() >= until) return false; await sleep(100); }
+    await evaluate({ tab_id: tabId, expression: 'Promise.race([document.fonts?.ready.then(()=>1),new Promise((done)=>setTimeout(done,800))]).then(()=>1)' }).catch(() => {});
+    return true;
   }
   async function screenshot(p) {
     await prepare(p);
+    const settled = p.settle === false || await settlePage(p.tab_id);
+    for (let attempt = 1; ; attempt++) {
+      try { const image = await capture(p); return settled ? image : { ...image, loading: true }; }
+      catch (error) { if (error.code !== 'STALE_TARGET' || p.uid || attempt === 3) throw error; } // the page or a frame was replaced meanwhile
+      await sleep(200);
+    }
+  }
+  // Seen from the top of the page, a bar fixed to the top covers only its own place; one fixed to the bottom belongs at the end.
+  const unrollPage = function () {
+    const scroll = { x: scrollX, y: scrollY };
+    scrollTo({ left: 0, top: 0, behavior: 'instant' });
+    const height = Math.max(document.documentElement.scrollHeight, innerHeight);
+    for (const el of document.body?.querySelectorAll('*') || []) {
+      if (getComputedStyle(el).position !== 'fixed' || el.closest('[data-glint-glow],[data-glint-pointer],[data-glint-notes]')) continue;
+      const r = el.getBoundingClientRect();
+      if (r.height && r.top > 1 && r.height < innerHeight / 2 && Math.abs(r.bottom - innerHeight) < 40) {
+        el.setAttribute('data-glint-moved', el.style.translate); el.style.setProperty('translate', `0 ${height - innerHeight}px`, 'important');
+      }
+    }
+    return scroll;
+  };
+  const rerollPage = function (scroll) {
+    for (const el of document.querySelectorAll('[data-glint-moved]')) { el.style.translate = el.getAttribute('data-glint-moved'); el.removeAttribute('data-glint-moved'); }
+    scrollTo({ left: scroll.x, top: scroll.y, behavior: 'instant' });
+  };
+  async function capture(p) {
     const list = await frames(p.tab_id);
     const maskId = `ai-mask-${Date.now()}`;
     const hidden = [p.hide_pointer !== false && '[data-glint-pointer]', (p.hide_overlay !== false || p.hide_glow) && '[data-glint-glow]', p.hide_overlay !== false && '[data-glint-notes]'].filter(Boolean).join(',');
+    let unrolled = null;
     try {
+      if (p.full_page) unrolled = (await evaluate({ tab_id: p.tab_id, expression: `(${unrollPage.toString()})()` })).value;
       for (const frame of list) await evaluate({ tab_id: p.tab_id, frame_id: frame.frame_id, expression: `(${function (id, css) {
         const root = document.createElement('div'); root.id = id; root.setAttribute('aria-hidden', 'true');
         const collect = (node) => {
@@ -842,12 +1147,13 @@ export function createController({
         if (p.max_width) options.clip.scale = Math.min(options.clip.scale, p.max_width / (options.clip.width * ratio));
         const pixels = options.clip.width * options.clip.height * (options.clip.scale * ratio) ** 2;
         if (p.zoom && pixels > 16_000_000) throw failure('INVALID_ARGUMENT', 'That zoom makes the image too large; choose a smaller area.');
-        if (element || p.clip || resized) area = { x: Math.round(options.clip.x - view.pageX), y: Math.round(options.clip.y - view.pageY), width: Math.round(options.clip.width), height: Math.round(options.clip.height), scale: Math.round(options.clip.scale * ratio * 1000) / 1000 };
+        if (element || p.clip || resized) area = { x: Math.round(options.clip.x - (unrolled?.x ?? view.pageX)), y: Math.round(options.clip.y - (unrolled?.y ?? view.pageY)), width: Math.round(options.clip.width), height: Math.round(options.clip.height), scale: Math.round(options.clip.scale * ratio * 1000) / 1000 };
       }
       const image = await command({ tabId: p.tab_id }, 'Page.captureScreenshot', options);
       return { tab_id: p.tab_id, url: sanitize((await api.tabs.get(p.tab_id)).url), data: image.data, mime_type: `image/${format}`, ...(area ? { area } : {}) };
     } finally {
       for (const frame of list) await evaluate({ tab_id: p.tab_id, frame_id: frame.frame_id, expression: `document.getElementById(${JSON.stringify(maskId)})?.remove()` }).catch(() => {});
+      if (unrolled) await evaluate({ tab_id: p.tab_id, expression: `(${rerollPage.toString()})(${JSON.stringify(unrolled)})` }).catch(() => {});
     }
   }
   async function extract(p) {
@@ -998,7 +1304,7 @@ export function createController({
     return { applied: true };
   }
   async function dispatch(method, p = {}, check = checkpoint, meta = {}) {
-    if (p.note && ['act', 'wait_for', 'assert', 'batch'].includes(method)) await onNote(p.tab_id, p.note, meta.client_id);
+    if (p.note && ['act', 'wait_for', 'assert', 'batch', 'fill_form'].includes(method)) await onNote(p.tab_id, p.note, meta.client_id);
     switch (method) {
       case 'batch': {
         const started = Date.now();
@@ -1020,6 +1326,16 @@ export function createController({
           if (mark) { const page = await observeEnd(p, mark, check); if (page) result.page = page; }
           if (result.passed && p.final_snapshot) result.snapshot = (await snapshot({ tab_id: p.tab_id, max_nodes: 200 })).text;
           return result;
+        } finally { prepared.delete(p.tab_id); }
+      }
+      case 'fill_form': {
+        prepared.set(p.tab_id, null);
+        try {
+          await prepare(p, await followActions());
+          const mark = await observeStart(p);
+          const result = await fillForm(p, check, meta);
+          const page = await observeEnd(p, mark, check);
+          return page ? { ...result, page } : result;
         } finally { prepared.delete(p.tab_id); }
       }
       case 'snapshot': return snapshot(p);
@@ -1095,15 +1411,19 @@ export function createController({
       default: throw failure('UNSUPPORTED', `Unsupported method ${method}`);
     }
   }
+  const dropRequests = (tabId, predicate) => { for (const [id, request] of inflightRequests.get(tabId) || []) if (predicate(request)) inflightRequests.get(tabId).delete(id); };
   api.debugger.onEvent.addListener((source, method, p) => {
     if (method === 'Network.requestWillBeSent') {
-      if (!inflightRequests.has(source.tabId)) inflightRequests.set(source.tabId, new Set());
-      inflightRequests.get(source.tabId).add(p.requestId);
-      lastNetworkActivity.set(source.tabId, Date.now());
+      if (!inflightRequests.has(source.tabId)) inflightRequests.set(source.tabId, new Map());
+      const background = BACKGROUND_REQUESTS.has(p.type);
+      inflightRequests.get(source.tabId).set(p.requestId, { url: p.request?.url || '', at: Date.now(), background, loaderId: p.loaderId, sessionId: source.sessionId });
+      if (!background) lastNetworkActivity.set(source.tabId, Date.now());
     }
+    if (method === 'Network.responseReceived') { const request = inflightRequests.get(source.tabId)?.get(p.requestId); if (request) request.answeredAt = Date.now(); }
     if (method === 'Network.loadingFinished' || method === 'Network.loadingFailed') {
+      const request = inflightRequests.get(source.tabId)?.get(p.requestId);
       inflightRequests.get(source.tabId)?.delete(p.requestId);
-      lastNetworkActivity.set(source.tabId, Date.now());
+      if (request && !request.background) lastNetworkActivity.set(source.tabId, Date.now());
     }
     if (method === 'Input.dragIntercepted') dragData.set(source.tabId, p.data);
     if (method === 'Runtime.executionContextCreated' && p.context.auxData?.isDefault) {
@@ -1127,6 +1447,9 @@ export function createController({
     if (method === 'Runtime.executionContextsCleared') { contexts.delete(sessionKey(source)); invalidate(source.tabId, (ref) => ref.target.sessionId === source.sessionId); }
     if (method === 'Page.frameNavigated' && !p.frame?.parentId && !source.sessionId) leaving.get(source.tabId)?.settle();
     if (method === 'Page.frameNavigated') invalidate(source.tabId, !p.frame?.parentId && !source.sessionId ? null : (ref) => ref.frame_id === p.frame.id);
+    // Requests of a page or frame that is gone may never report their end.
+    if (method === 'Page.frameNavigated' && !p.frame?.parentId && !source.sessionId) dropRequests(source.tabId, (request) => !request.sessionId && request.loaderId && request.loaderId !== p.frame.loaderId);
+    if (method === 'Target.detachedFromTarget') dropRequests(source.tabId, (request) => request.sessionId === p.sessionId);
     if (method === 'Target.attachedToTarget') {
       const target = { tabId: source.tabId, sessionId: p.sessionId };
       sessions.set(sessionKey(target), { target });

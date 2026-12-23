@@ -4,12 +4,14 @@ const normal = (value) => String(value ?? '').replace(/\s+/g, ' ').trim().toLowe
 const fail = (code, message) => { throw Object.assign(new Error(message), { code }); };
 const candidates = (nodes) => nodes.slice(0, 5).map((node) => `  ${formatNode(node)}`).join('\n');
 
-// Pick one accessibility node by role and accessible name. Exact names win over partial ones;
-// an ambiguous target is an error listing uids, never a guess.
-export function pickNode(nodes, { role, name, nth }) {
+const withRole = (nodes, wantedRole) => wantedRole ? nodes.filter((node) => normal(node.role) === wantedRole) : nodes;
+export const sameName = (a, b) => normal(a) === normal(b);
+
+// Every node with this role and accessible name. Exact names win over partial ones.
+export function matchNodes(nodes, { role, name }) {
   const wantedRole = normal(role);
   const wantedName = normal(name);
-  const byRole = wantedRole ? nodes.filter((node) => normal(node.role) === wantedRole) : nodes;
+  const byRole = withRole(nodes, wantedRole);
   let matches = byRole;
   if (wantedName) {
     matches = byRole.filter((node) => normal(node.name) === wantedName);
@@ -19,6 +21,15 @@ export function pickNode(nodes, { role, name, nth }) {
     const actionable = matches.filter((node) => isActionable(node.role));
     if (actionable.length) matches = actionable;
   }
+  return matches;
+}
+
+// Pick one node; an ambiguous target is an error listing uids, never a guess.
+export function pickNode(nodes, { role, name, nth }) {
+  const wantedRole = normal(role);
+  const wantedName = normal(name);
+  const byRole = withRole(nodes, wantedRole);
+  const matches = matchNodes(nodes, { role, name });
   const label = [role, name ? JSON.stringify(name) : ''].filter(Boolean).join(' ');
   if (!matches.length) {
     const words = wantedName.split(' ').filter((word) => word.length > 2);
