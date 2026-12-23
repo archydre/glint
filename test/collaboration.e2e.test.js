@@ -28,16 +28,16 @@ test('real Chromium: smart actions, agent isolation, notes and user messages', {
   await call('browser_act', { tab_id, action: 'click', uid: twin.message.match(/\[(e\d+)\]/)[1] });
   const covered = await call('browser_act', { tab_id, action: 'click', selector: '#covered', timeout_ms: 300 }, { allowError: true });
   assert.equal(covered.code, 'ELEMENT_OBSTRUCTED'); assert.match(covered.message, /div#cover.*Carregando/);
-  assert.deepEqual((await call('browser_act', { tab_id, action: 'select', role: 'combobox', name: 'Cidade', text: 'Natal' })).selected, ['Natal']);
-  assert.equal(await js('document.querySelector("#combo").textContent'), 'Natal');
+  assert.deepEqual((await call('browser_act', { tab_id, action: 'select', role: 'combobox', name: 'Cidade', text: 'Cidade Dois' })).selected, ['Cidade Dois']);
+  assert.equal(await js('document.querySelector("#combo").textContent'), 'Cidade Dois');
   const changed = await call('browser_act', { tab_id, action: 'click', selector: '#click', observe: 'changes' });
   assert.ok(changed.page.changes.some((line) => line.startsWith('+') && line.includes('Clicked')));
 
   // Ordinary text is readable; password text never is.
   const filled = await call('browser_batch', { tab_id, steps: [
-    { type: 'act', action: 'fill', name: 'Name', role: 'textbox', text: 'Maria Souza' }, { type: 'act', action: 'fill', selector: '#password', text: 'segredo-123' }, { type: 'act', action: 'type_text', text: 'mais-segredo' }] });
-  assert.equal(filled.results[0].result.value, 'Maria Souza'); assert.equal(filled.results[1].result.value, undefined);
-  assert.equal(await js('document.querySelector("#name").value+"|"+document.querySelector("#password").value'), 'Maria Souza|[redacted][redacted]');
+    { type: 'act', action: 'fill', name: 'Name', role: 'textbox', text: 'Sample Person' }, { type: 'act', action: 'fill', selector: '#password', text: 'segredo-123' }, { type: 'act', action: 'type_text', text: 'mais-segredo' }] });
+  assert.equal(filled.results[0].result.value, 'Sample Person'); assert.equal(filled.results[1].result.value, undefined);
+  assert.equal(await js('document.querySelector("#name").value+"|"+document.querySelector("#password").value'), 'Sample Person|[redacted][redacted]');
 
   // Dialogs return immediately.
   const started = Date.now();
@@ -51,7 +51,7 @@ test('real Chromium: smart actions, agent isolation, notes and user messages', {
   assert.equal(shot.content[1].mimeType, 'image/jpeg');
 
   // Two agents: cancelling, stopping and finishing a test in one does not affect the other.
-  const other = await addClient('second-agent', { GLINT_GROUP: 'CARD-2' });
+  const other = await addClient('second-agent', { GLINT_GROUP: 'DEMO-2' });
   const second = await other.call('browser_open', { url });
   await other.call('browser_wait', { tab_id: second.tab_id, text: 'Browser fixture' });
   const long = call('browser_wait', { tab_id, condition: 'javascript', expression: 'window.finishNow===true', timeout_ms: 8000 });
@@ -77,7 +77,7 @@ test('real Chromium: smart actions, agent isolation, notes and user messages', {
   assert.deepEqual(await ask({ type: 'panel-pick', tab_id }), { ok: true });
   // CDP input on the page plays the role of the user's mouse.
   let mine;
-  for (const session of sessions) if ((await cdp.send('Runtime.evaluate', { expression: 'document.querySelector("#combo").textContent', returnByValue: true }, session)).result.value === 'Natal') mine = session;
+  for (const session of sessions) if ((await cdp.send('Runtime.evaluate', { expression: 'document.querySelector("#combo").textContent', returnByValue: true }, session)).result.value === 'Cidade Dois') mine = session;
   const at = (await cdp.send('Runtime.evaluate', { expression: '(()=>{const e=document.querySelector("#click");e.scrollIntoView();const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()', returnByValue: true }, mine)).result.value;
   await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at }, mine);
   for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, ...at, button: 'left', clickCount: 1 }, mine);
@@ -98,7 +98,7 @@ test('real Chromium: smart actions, agent isolation, notes and user messages', {
   await ask({ type: 'bridge-control', action: 'resume' });
   const history = (await ask({ type: 'panel-state', tab_id })).entries;
   assert.ok(history.some((entry) => entry.note === 'Abrindo a tela de teste'));
-  assert.ok(!/segredo|Maria/.test(JSON.stringify(history)));
+  assert.ok(!/segredo|Sample Person/.test(JSON.stringify(history)));
 
   if (process.env.GLINT_SHOTS) {
     const capture = async (session, name) => fs.writeFile(`${process.env.GLINT_SHOTS}/${name}.png`, Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'png' }, session)).data, 'base64'));

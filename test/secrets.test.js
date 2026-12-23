@@ -4,10 +4,10 @@ import { Secrets } from '../src/secrets.js';
 
 test('typed text is released only when its own step is confirmed not sensitive', () => {
   const secrets = new Secrets();
-  const settle = secrets.hold([{ action: 'fill', text: 'Maria Souza' }, { action: 'fill', text: 'hunter22' }, { action: 'fill', text: 'marked-one', sensitive: true }, { action: 'fill', text: 'never-ran' }]);
-  assert.equal(secrets.redact('Maria Souza'), '[redacted]', 'hidden while in flight');
+  const settle = secrets.hold([{ action: 'fill', text: 'Sample Person' }, { action: 'fill', text: 'hunter22' }, { action: 'fill', text: 'marked-one', sensitive: true }, { action: 'fill', text: 'never-ran' }]);
+  assert.equal(secrets.redact('Sample Person'), '[redacted]', 'hidden while in flight');
   settle([{ sensitive: false }, { sensitive: true }, { sensitive: false }]);
-  assert.equal(secrets.redact('Maria Souza hunter22 marked-one never-ran'), 'Maria Souza [redacted] [redacted] [redacted]');
+  assert.equal(secrets.redact('Sample Person hunter22 marked-one never-ran'), 'Sample Person [redacted] [redacted] [redacted]');
 });
 test('the same text stays hidden if any use of it was sensitive', () => {
   const secrets = new Secrets();

@@ -62,7 +62,7 @@ test('real Chromium extension: AI group, input, frames, diagnostics and report',
   assert.equal(gotStorage.value, 'bd_val');
   const filteredSnap = await call('browser_snapshot', { tab_id, format: 'json', interactive_only: true, search: 'Click me' });
   assert.ok(filteredSnap.nodes.some((n) => n.name === 'Click me'));
-  // Named card group reuses the same tabGroup without duplicates and closes cleanly via close_group
+  // Named group reuses the same tabGroup without duplicates and closes cleanly via close_group
   const gTab1 = await call('browser_open', { url, group: 'DEMO-3' });
   const gTab2 = await call('browser_open', { url: url + '/second', group: 'DEMO-3' });
   assert.equal(gTab1.group_title, 'DEMO-3');
@@ -78,7 +78,7 @@ test('real Chromium extension: AI group, input, frames, diagnostics and report',
   const mock = await call('browser_evaluate', { tab_id, expression: 'fetch("/api").then(r=>r.json())' }); assert.equal(mock.result.value.mocked, true);
   const request = (await call('browser_network', { tab_id, filter: '/api' })).requests.find((r) => r.url.endsWith('/api'));
   assert.equal(JSON.parse((await call('browser_network_body', { tab_id, request_id: request.requestId })).body).mocked, true);
-  await call('browser_emulate', { tab_id, viewport: { width: 640, height: 480 }, timezone: 'America/Fortaleza', color_scheme: 'dark' });
+  await call('browser_emulate', { tab_id, viewport: { width: 640, height: 480 }, timezone: 'Asia/Tokyo', color_scheme: 'dark' });
   await call('browser_assert', { tab_id, condition: 'javascript', expression: 'innerWidth===640 && matchMedia("(prefers-color-scheme: dark)").matches' });
   await call('browser_evaluate', { tab_id, expression: 'console.error("fixture error")' });
   assert.ok((await call('browser_console', { tab_id })).entries.some((e) => e.text.includes('fixture error')));
