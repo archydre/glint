@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Glint</title><link rel="stylesheet" href="sidepanel.css"><script src="sidepanel.js" type="module"></script></head>
+<body>
+<header>
+  <p id="status" role="status">Verificando conexão…</p>
+  <div class="controls"><button id="toggle" type="button">Pausar</button><button id="stop" type="button">Parar</button></div>
+</header>
+<main>
+  <div class="filter"><label for="group">Grupo</label><select id="group"><option value="">Todos</option></select></div>
+  <ol id="timeline" aria-label="Histórico"></ol>
+  <p id="empty">Nenhuma ação ainda. O que os agentes fizerem no browser aparece aqui.</p>
+</main>
+<form id="composer">
+  <p id="context"></p>
+  <div id="agent-row"><label for="agent">Agente</label><select id="agent"></select></div>
+  <p id="picked" hidden><span id="picked-label"></span><button id="picked-clear" type="button" aria-label="Remover elemento">Remover</button></p>
+  <label for="text" class="sr">Mensagem para o agente</label>
+  <textarea id="text" rows="3" maxlength="1000" placeholder="Escreva para o agente"></textarea>
+  <div class="actions"><button id="pick" type="button">Apontar elemento</button><button id="send" type="submit">Enviar</button></div>
+  <p id="feedback" role="status"></p>
+</form>
+</body></html>

@@ -1,0 +1,30 @@
+<!doctype html><html><head><meta charset="utf-8"><title>AI Browser integration fixture</title></head><body>
+<h1>Browser fixture</h1>
+<label>Name <input id="name" value="old"></label><label>Password <input id="password" type="password"></label>
+<button id="click" onclick="document.querySelector('#result').textContent='Clicked'">Click me</button>
+<input id="checked" type="checkbox" checked><select id="select"><option value="one">One</option><option value="two">Two</option></select>
+<input id="upload" type="file"><p id="result">Ready</p>
+<button id="dialog" onclick="document.querySelector('#result').textContent=prompt('Your name')||'Dismissed'">Prompt</button>
+<button id="popup" onclick="window.open('/popup','_blank')">Popup</button>
+<a id="download" href="/download">Download</a>
+<table id="sample-table"><thead><tr><th>Item</th><th>Status</th></tr></thead><tbody><tr><td>Produto A</td><td>Ativo</td></tr></tbody></table>
+<div id="shadow"></div><iframe id="frame" src="http://localhost:FRAME_PORT/frame" style="width:600px;height:160px"></iframe>
+<canvas id="canvas" width="300" height="100" style="border:1px solid"></canvas>
+<div id="drag" style="width:80px;height:40px;background:coral;touch-action:none">Drag</div>
+<div id="native-drag" draggable="true" style="width:100px;height:40px;background:lightblue" ondragstart="event.dataTransfer.setData('text/plain','native fixture')">Native drag</div><div id="native-drop" style="width:150px;height:60px;background:lightgreen" ondragover="event.preventDefault()" ondrop="event.preventDefault();this.textContent=event.dataTransfer.getData('text/plain')">Drop target</div>
+<section id="extras"><button id="late" hidden onclick="document.querySelector('#alert').textContent='Salvo com sucesso'">Salvar</button><div id="alert" role="alert"></div>
+<button class="twin">Editar</button><button class="twin">Editar</button>
+<div style="position:relative;width:200px;height:40px"><button id="covered" style="width:200px;height:40px">Covered</button><div id="cover" style="position:absolute;inset:0;background:#ccc">Carregando</div></div>
+<div id="combo" role="combobox" tabindex="0" aria-expanded="false" aria-label="Cidade" style="width:150px;height:24px;border:1px solid">Escolha</div><ul id="cities" role="listbox" hidden><li role="option">Fortaleza</li><li role="option">Natal</li></ul>
+<button id="notice" onclick="alert('Confira os dados')">Notice</button></section>
+<style>#grid .fa{display:inline-block;width:16px;height:16px;background:#888}</style><section id="grid"><h2>Produtos</h2><table><tbody><tr><td>Produto 122</td><td><a href="#e122" id="e122"><i class="fa fa-pencil"></i></a> <a href="#d122" id="d122"><i class="fa fa-trash"></i></a></td></tr><tr><td>Produto 123</td><td><a href="#e123" id="e123"><i class="fa fa-pencil"></i></a> <a href="#d123" id="d123"><i class="fa fa-trash"></i></a></td></tr></tbody></table><span class="fa fa-print" onclick="document.title='printed'">&nbsp;</span></section>
+<main id="reading"><nav><a href="#x">Menu lateral</a></nav><h2>Relatório anual</h2><p>O primeiro parágrafo do relatório descreve o contexto geral do tema, com texto suficiente para ser reconhecido como conteúdo principal da página de teste.</p><p>O segundo parágrafo <b>detalha</b> os valores e conclui a leitura com mais uma frase longa.</p><p style="display:none">Texto oculto</p><footer>Rodapé da página</footer></main>
+<div style="height:1200px"></div><input id="bottom-secret" type="password" value="hidden-bottom-secret">
+<script>
+window.events=[];
+const combo=document.querySelector('#combo'),cities=document.querySelector('#cities');combo.onclick=()=>{combo.setAttribute('aria-expanded','true');setTimeout(()=>{cities.hidden=false},300)};cities.onclick=e=>{combo.textContent=e.target.textContent;cities.hidden=true;combo.setAttribute('aria-expanded','false')};
+for(const type of ['pointerdown','pointerup','pointermove','keydown','keyup','input','change','contextmenu','dblclick']) document.addEventListener(type,e=>{window.events.push({type,target:e.target.id,trusted:e.isTrusted,key:e.key});if(type==='contextmenu')e.preventDefault()});
+document.querySelector('#shadow').attachShadow({mode:'open'}).innerHTML='<button id="shadow-button" onclick="this.textContent=\'Shadow clicked\'">Shadow button</button>';
+const canvas=document.querySelector('#canvas');canvas.onclick=e=>{canvas.getContext('2d').fillRect(e.offsetX,e.offsetY,10,10);document.querySelector('#result').textContent='Canvas clicked'};
+const drag=document.querySelector('#drag');drag.onpointerdown=e=>{drag.setPointerCapture(e.pointerId);drag.dataset.down='true'};drag.onpointerup=e=>{if(drag.dataset.down)document.querySelector('#result').textContent='Dragged'};
+</script></body></html>

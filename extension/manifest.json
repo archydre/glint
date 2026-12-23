@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "Glint MCP",
+  "version": "3.2.0",
+  "description": "Browser-agnostic multi-agent MCP automation & live debugger with per-session tab groups, activity edge glow and auto-cleanup.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzXva8hMiwaclOrpubw5fXLdJOclg+E3yPAL730/GuZpJ6nbGzO+ziDei2BnJwc9qFscgSq0Aon7g0yYHJjQFs2s5D9i/ZhGX0ZQqi9R8v6RUCghcTTR3czQH1+6UU9GS3AadijWyGfOSYoYOaxkcIs8EgEoQ5kzKWSTndHmg69HQ5uggr/LzS5REBRb6JR2Uko5TugWm73akMxe8WxwzyFOEquWYkL3AXhY7lgOOFlzV7EskzqM6YUujCGyk/iRn+fYqKAGKEuOo5hYyIeo6VowL3SCHwoH9QL8sUivXURXY4V7tHQu9bWlPk2tgAJDtvPAa2jCCl5243Nk1iuaI2QIDAQAB",
+  "permissions": [
+    "debugger",
+    "tabs",
+    "storage",
+    "alarms",
+    "tabGroups",
+    "downloads",
+    "cookies",
+    "nativeMessaging",
+    "sidePanel"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:47651/*"
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'self' ws://127.0.0.1:47651"
+  },
+  "background": {
+    "service_worker": "service-worker.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Glint MCP",
+    "default_popup": "popup.html"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "minimum_chrome_version": "125"
+}

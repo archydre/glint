@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Glint MCP</title><link rel="stylesheet" href="popup.css"><script src="popup.js" defer></script></head>
+<body><main>
+<h1>Glint MCP</h1><p id="status" role="status">Verificando conexão…</p>
+<p id="activity" class="hint"></p>
+<ul id="groups" class="groups"></ul>
+<label class="preference"><input id="activity-glow" type="checkbox" checked> Borda luminosa de atividade</label>
+<label class="preference"><input id="agent-notes" type="checkbox" checked> Mostrar comentários da IA</label>
+<label class="preference"><input id="auto-close" type="checkbox" checked> Fechar abas ao encerrar agente</label>
+<label class="preference"><input id="follow-actions" type="checkbox"> Acompanhar testes em primeiro plano</label>
+<div class="controls"><button id="pause">Pausar</button><button id="resume">Retomar</button><button id="stop">Parar</button></div>
+<button id="panel">Abrir painel</button>
+<button id="reconnect">Reconectar</button>
+<details><summary>Pareamento local (fallback manual)</summary>
+<p class="hint">Com <code>glint setup</code> o pareamento é automático. Se precisar colar manualmente, use o conteúdo de <code>~/.local/share/glint/pairing-token</code>.</p>
+<form id="pair-form"><label for="token">Token local</label><input id="token" type="password" autocomplete="off" required minlength="16"><button>Parear</button></form>
+</details>
+<p class="hint">Cada agente pode isolar abas em seu próprio grupo (ex.: número do card) e fechá-las ao concluir.</p>
+</main></body></html>

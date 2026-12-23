@@ -1,0 +1,45 @@
+{
+  "name": "glint-mcp",
+  "version": "3.2.0",
+  "description": "Minimalist, browser-agnostic MCP debugger & pilot for Chromium browsers with per-session tab groups, activity edge glow, auto-cleanup, and 1-command multi-agent setup.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "glint": "./bin/cli.js",
+    "glint-mcp": "./bin/cli.js"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "extension/",
+    "server.js",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "mcp",
+    "browser-automation",
+    "chrome-debugger",
+    "cdp",
+    "brave",
+    "chromium",
+    "ai-agent",
+    "glint"
+  ],
+  "scripts": {
+    "start": "node server.js",
+    "setup": "node bin/cli.js setup",
+    "doctor": "node bin/cli.js doctor",
+    "test": "node --test",
+    "test:unit": "node --test test/bridge.test.js test/grouping.test.js test/mcp.test.js test/pointer.test.js test/reports.test.js test/batch.test.js test/setup.test.js test/lifecycle.test.js test/control.test.js test/snapshot.test.js test/activity.test.js test/secrets.test.js test/find.test.js test/recorder.test.js test/popups.test.js",
+    "test:browser": "node scripts/run-browser-check.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "ws": "8.23.4",
+    "zod": "4.6.7"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
