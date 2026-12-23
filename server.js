@@ -11,7 +11,7 @@ import { runtimeConfiguration } from './src/runtime.js';
 import { TestReports } from './src/reports.js';
 import { mapStrings } from './src/redaction.js';
 import { validateInvocation } from './src/validation.js';
-import { Secrets } from './src/secrets.js';
+import { Secrets, typedOutcomes } from './src/secrets.js';
 import { INSTRUCTIONS } from './src/instructions.js';
 import { VERSION, versionWarning } from './src/version.js';
 
@@ -89,19 +89,19 @@ function register(name, description, schema, method, { readOnly = false, transfo
           if (!path.isAbsolute(file) || !fs.statSync(file).isFile()) throw Object.assign(new Error('Uploads require absolute paths to existing files.'), { code: 'INVALID_ARGUMENT' });
         }
       }
-      release = secrets.hold(steps);
+      release = secrets.hold(args.fields ? Object.values(args.fields).map((value) => ({ action: 'fill', text: typeof value === 'boolean' ? '' : String(value), sensitive: args.sensitive })) : steps);
       result = handler ? await handler(args, callId) : await bridge.request(method, args, undefined, callId);
-      release(args.steps ? (result?.results || []).map((entry) => entry.result) : [result]); release = () => {};
-      for (const entry of args.steps ? (result?.results || []).map((item) => item.result) : [result]) if (entry?.sensitive === false) delete entry.sensitive;
+      release(typedOutcomes(args, result)); release = () => {};
+      for (const entry of args.fields ? Object.values(result?.fields || {}) : args.steps ? (result?.results || []).map((item) => item.result) : [result]) if (entry?.sensitive === false) delete entry.sensitive;
       if (name === 'browser_status') result.active_test = reports.active ? { id: reports.active.id, name: reports.active.name, steps: reports.active.steps.length } : null;
       if (!['browser_status', 'browser_tabs', 'browser_test_start', 'browser_test_finish', 'browser_control'].includes(name)) {
         await reports.record(name, { ...args, duration_ms: Date.now() - start }, result, null,
           reports.active && result?.passed === false && args.tab_id ? await evidence(args.tab_id) : undefined);
       }
-      if (result?.passed === false && ['browser_assert', 'browser_batch'].includes(name)) return withUserMessages({ isError: true, ...textResult(result) });
+      if (result?.passed === false && ['browser_assert', 'browser_batch', 'browser_act', 'browser_fill_form'].includes(name)) return withUserMessages({ isError: true, ...textResult(result) });
       return withUserMessages(transform ? transform(result) : textResult(result));
     } catch (error) {
-      caught = error; release(); release = () => {};
+      caught = error; release(typedOutcomes(args, result, error)); release = () => {};
       try { await reports.record(name, { ...args, duration_ms: Date.now() - start }, result, caught, reports.active && args.tab_id && error.code !== 'CANCELLED' ? await evidence(args.tab_id) : undefined); } catch {}
       return withUserMessages(errorResult(error));
     } finally { extra.signal.removeEventListener('abort', abort); }
@@ -147,8 +147,8 @@ register('browser_find', 'Find elements by description, e.g. "delete button of p
 }, 'find', { readOnly: true, transform: (result) => textResult(result.text) });
 const actionFields = {
   ...locator,
-  action: z.enum(['move', 'hover', 'click', 'right_click', 'double_click', 'triple_click', 'fill', 'type_text', 'press_key', 'scroll', 'scroll_into_view', 'clear', 'focus', 'navigate', 'drag', 'select', 'check', 'uncheck', 'upload', 'tap', 'swipe', 'pinch']),
-  text: z.string().optional(), sensitive: z.boolean().default(false), key: z.string().optional(),
+  action: z.enum(['move', 'hover', 'click', 'right_click', 'double_click', 'triple_click', 'fill', 'type_text', 'autocomplete', 'press_key', 'scroll', 'scroll_into_view', 'clear', 'focus', 'navigate', 'drag', 'select', 'check', 'uncheck', 'upload', 'tap', 'swipe', 'pinch']),
+  text: z.string().optional(), by_key: z.boolean().optional(), option: z.string().optional(), option_nth: z.number().int().positive().optional(), sensitive: z.boolean().default(false), key: z.string().optional(),
   repeat: z.number().int().min(1).max(100).optional(), discard_changes: z.boolean().optional(),
   modifiers: z.array(z.enum(['Alt', 'Control', 'Meta', 'Shift'])).optional(), url: z.string().url().optional(),
   x: z.number().nonnegative().optional(), y: z.number().nonnegative().optional(),
@@ -159,7 +159,7 @@ const actionFields = {
   ...note,
 };
 const observe = z.enum(['summary', 'changes', 'none']).default('summary');
-register('browser_act', 'Interact with the page. Target by role + name (accessible name: text, label or placeholder), uid or selector. Waits up to timeout_ms (3000) for the element to be ready, then reports what changed under page (observe). note shows the user a brief comment. select matches option value or visible text, in native and custom (ARIA, select2) lists.', { ...tab, ...actionFields, observe }, 'act');
+register('browser_act', 'Interact with the page. Target by role + name (accessible name: text, label or placeholder), uid or selector. Waits up to timeout_ms (3000) for the element to be ready, then reports what changed under page (observe). note shows the user a brief comment. select matches option value or visible text, in native and custom (ARIA, select2) lists. autocomplete types text, waits for the suggestions, clicks the one named option (default: text) and confirms. by_key sends real keyboard events for fill and type_text, for pages that ignore pasted text.', { ...tab, ...actionFields, observe }, 'act');
 const conditionFields = Object.fromEntries(Object.entries(condition).filter(([key]) => !['tab_id', 'allow_existing'].includes(key)));
 register('browser_batch', 'Execute up to 30 known actions, waits and assertions in one call, without interleaving other agents on the same tab. Stops on first failure.', {
   ...tab, steps: z.array(z.discriminatedUnion('type', [
@@ -168,11 +168,15 @@ register('browser_batch', 'Execute up to 30 known actions, waits and assertions 
     z.object({ type: z.literal('assert'), ...conditionFields, ...note }),
   ])).min(1).max(30), timeout_ms: z.number().int().min(100).max(30000).default(30000), final_snapshot: z.boolean().default(false), observe, ...note,
 }, 'batch');
-register('browser_wait', 'Wait for text, URL, visible/hidden element, value, checked state, element count, network response, network_idle, console_clean, JavaScript truth, or user_message (the user writing in the Glint panel; up to 55000 ms).', { ...condition, timeout_ms: z.number().int().min(100).max(55000).default(5000), ...note }, 'wait_for', { readOnly: true });
+register('browser_fill_form', 'Fill several form fields and read back what each one kept. fields maps a field (its label, placeholder, name or id; a uid; or a CSS selector starting with #, . or [) to text, or to true/false for checkboxes and radios. Handles text, dates (YYYY-MM-DD), selects and autocompletes. Fields that fail do not stop the others. Does not submit.', {
+  ...tab, fields: z.record(z.string().min(1), z.union([z.string(), z.number(), z.boolean()])), frame_id: z.string().optional(), sensitive: z.boolean().default(false),
+  timeout_ms: z.number().int().min(0).max(10000).optional(), ...note,
+}, 'fill_form');
+register('browser_wait', 'Wait for text, URL, visible/hidden element, value, checked state, element count, network response, network_idle, console_clean, JavaScript truth, or user_message (the user writing in the Glint panel; up to 55000 ms). visible passes with any match visible, hidden with none. network_idle ignores long polls and streams.', { ...condition, timeout_ms: z.number().int().min(100).max(55000).default(5000), ...note }, 'wait_for', { readOnly: true });
 register('browser_screenshot', 'Capture the viewport, full page, clip or one element. Password fields are masked; Glint overlays are hidden. Use format jpeg and max_width for smaller images, zoom to read small details. clip is relative to the viewport (to the page with full_page). When area is returned, an image point maps to click coordinates as area.x + px / area.scale.', {
   ...tab, ...locator, format: z.enum(['png', 'jpeg']).default('png'), max_width: z.number().int().min(100).max(4000).optional(), zoom: z.number().min(1).max(4).optional(), full_page: z.boolean().default(false), hide_pointer: z.boolean().default(true), hide_overlay: z.boolean().default(true),
   clip: z.object({ x: z.number().nonnegative(), y: z.number().nonnegative(), width: z.number().positive(), height: z.number().positive() }).optional(),
-}, 'screenshot', { readOnly: true, transform: (result) => ({ content: [...textResult({ tab_id: result.tab_id, url: result.url, area: result.area }).content, { type: 'image', data: result.data, mimeType: result.mime_type }] }) });
+}, 'screenshot', { readOnly: true, transform: (result) => ({ content: [...textResult({ tab_id: result.tab_id, url: result.url, area: result.area, loading: result.loading }).content, { type: 'image', data: result.data, mimeType: result.mime_type }] }) });
 register('browser_record', 'Record a tab as an animated GIF to show the user a flow. start, perform the actions, then stop: frames are captured automatically, with cursor, notes and captions. The file is saved locally and its path returned. Password fields are masked, but any other data on the page is visible in the GIF.', {
   ...tab, action: z.enum(['start', 'stop', 'cancel']), name: z.string().max(80).optional(), max_width: z.number().int().min(320).max(1280).default(800),
 }, 'record', { handler: async (args, callId) => {
@@ -180,7 +184,7 @@ register('browser_record', 'Record a tab as an animated GIF to show the user a f
   if (!data) return info;
   const directory = path.join(runtime.directory, 'recordings');
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const slug = (args.name || 'gravacao').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'gravacao';
+  const slug = (args.name || 'recording').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'recording';
   const file = path.join(directory, `${slug}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}-${callId.slice(0, 4)}.gif`);
   const bytes = Buffer.from(data, 'base64');
   fs.writeFileSync(file, bytes, { mode: 0o600, flag: 'wx' });

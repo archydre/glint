@@ -12,6 +12,8 @@ import { createActivity } from './activity.js';
 const BRIDGE_URL = 'ws://127.0.0.1:47651/bridge';
 const OWNED_TABS_KEY = 'braveDebuggerOwnedTabIds';
 const TAB_REGISTRY_KEY = 'braveDebuggerTabRegistry';
+const TAB_BACKUP_KEY = 'glintTabBackup'; // session storage is erased when the extension reloads
+const LOST_TABS_KEY = 'glintLostTabs';
 const GROUP_STATE_KEY = 'braveDebuggerTabGroup';
 const NATIVE_HOST_NAME = 'com.glint.mcp';
 const LEGACY_NATIVE_HOST_NAME = 'com.bravedebugger.mcp';
@@ -24,6 +26,8 @@ let reconnectTimer = null;
 let reconnectDelay = 1000;
 let tabRegistry = null;
 let registryLoading = null;
+let lostTabs = {}; // tab -> group it was in when the extension reloaded
+let restoredTabs = [];
 let paired = false;
 let pairingError = null;
 const attachedTabIds = new Set();
@@ -69,15 +73,33 @@ function redactText(value) {
     .slice(0, 2000);
 }
 
+// Tabs that were ours before the extension reloaded. Only those still in their group come back: leaving it is how a user takes a tab.
+async function restoreRegistry(liveTabs) {
+  const { [TAB_BACKUP_KEY]: backup } = await chrome.storage.local.get(TAB_BACKUP_KEY);
+  if (!backup || typeof backup !== 'object') return null;
+  const titles = new Map((await chrome.tabGroups.query({})).map((group) => [group.id, (group.title || '').trim()]));
+  const live = new Map(liveTabs.map((tab) => [tab.id, tab]));
+  const kept = {};
+  for (const [id, meta] of Object.entries(backup)) {
+    const tab = live.get(Number(id));
+    if (!tab || !meta?.groupTitle) continue;
+    if (titles.get(tab.groupId) === meta.groupTitle) kept[id] = meta; else lostTabs[id] = meta.groupTitle;
+  }
+  restoredTabs = Object.keys(kept).map(Number);
+  await chrome.storage.session.set({ [TAB_REGISTRY_KEY]: kept, [LOST_TABS_KEY]: lostTabs });
+  return kept;
+}
+
 async function loadTabRegistry() {
   if (!registryLoading) {
     registryLoading = (async () => {
-      const stored = await chrome.storage.session.get([TAB_REGISTRY_KEY, OWNED_TABS_KEY]);
+      const stored = await chrome.storage.session.get([TAB_REGISTRY_KEY, OWNED_TABS_KEY, LOST_TABS_KEY]);
+      lostTabs = stored[LOST_TABS_KEY] || {};
       const liveTabs = await chrome.tabs.query({});
       const liveIds = new Set(liveTabs.map((tab) => tab.id));
       const map = new Map();
 
-      const rawRegistry = stored[TAB_REGISTRY_KEY];
+      const rawRegistry = stored[TAB_REGISTRY_KEY] ?? await restoreRegistry(liveTabs);
       if (rawRegistry && typeof rawRegistry === 'object') {
         for (const [rawId, meta] of Object.entries(rawRegistry)) {
           const tabId = Number(rawId);
@@ -87,6 +109,7 @@ async function loadTabRegistry() {
               groupTitle: meta.groupTitle || DEFAULT_GROUP_TITLE,
               groupColor: meta.groupColor || groupColorForTitle(meta.groupTitle || DEFAULT_GROUP_TITLE),
               keepOpen: Boolean(meta.keepOpen),
+              sessionDone: Boolean(meta.sessionDone),
               createdAt: meta.createdAt || Date.now(),
             });
           }
@@ -125,6 +148,7 @@ async function saveTabRegistry() {
     [TAB_REGISTRY_KEY]: obj,
     [OWNED_TABS_KEY]: [...reg.keys()],
   });
+  await chrome.storage.local.set({ [TAB_BACKUP_KEY]: obj });
 }
 
 function groupStorageKey(title) {
@@ -142,6 +166,9 @@ async function ensureNativePairingToken() {
       const response = await chrome.runtime.sendNativeMessage(hostName, { action: 'get_token' });
       const token = typeof response?.token === 'string' ? response.token.trim() : '';
       if (token.length >= 16) {
+        // The user may have paired by hand while the host was answering.
+        const { pairingToken: manual } = await chrome.storage.local.get('pairingToken');
+        if (typeof manual === 'string' && manual.length >= 16) return manual;
         await chrome.storage.local.set({ pairingToken: token });
         return token;
       }
@@ -368,7 +395,10 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 
 async function requireTab(tabId, allowExisting = false) {
   if (!Number.isInteger(tabId)) throw new Error('tab_id must be an integer.');
-  const tab = await chrome.tabs.get(tabId);
+  const find = () => chrome.tabs.get(tabId).catch(() => { throw failure('TAB_NOT_FOUND', 'This tab is closed. Open the page again with browser_open.'); });
+  let tab = await find();
+  // A tab that was just opened has no address until its first response arrives.
+  for (const until = Date.now() + 5000; !safePageUrl(tab.url) && safePageUrl(tab.pendingUrl) && Date.now() < until; tab = await find()) await new Promise((resolve) => setTimeout(resolve, 50));
   const url = safePageUrl(tab.url);
   if (!url) throw new Error('Only HTTP and HTTPS tabs are supported.');
   const reg = await loadTabRegistry();
@@ -385,7 +415,9 @@ async function requireTab(tabId, allowExisting = false) {
     });
   }
   if (!isOwned && !allowExisting) {
-    throw failure('TAB_NOT_OWNED', 'Adopt this existing tab explicitly before using it.');
+    throw failure('TAB_NOT_OWNED', lostTabs[tabId]
+      ? `The extension was reloaded and this tab was no longer in its group "${lostTabs[tabId]}", so the user may have taken it. Ask the user before adopting it.`
+      : 'This tab was not opened by Glint. If the user asked you to use it, adopt it with browser_tab first.');
   }
   return { ...tab, safeUrl: url, mcpOwned: isOwned, meta };
 }
@@ -751,8 +783,9 @@ const controller = createController({
   messages: { has: activity.hasMessages },
   uidEpoch: async () => {
     // Service workers restart; a new epoch keeps old uids from matching new elements.
-    const { glintUidEpoch = 0 } = await chrome.storage.session.get('glintUidEpoch');
-    await chrome.storage.session.set({ glintUidEpoch: glintUidEpoch + 1 });
+    // Kept in local storage because it must also survive a reload of the extension.
+    const { glintUidEpoch = 0 } = await chrome.storage.local.get('glintUidEpoch');
+    await chrome.storage.local.set({ glintUidEpoch: (glintUidEpoch + 1) % 1000 });
     return glintUidEpoch;
   },
 });
@@ -938,7 +971,15 @@ chrome.runtime.onInstalled.addListener(() => {
   chrome.alarms.create('bridge-reconnect', { periodInMinutes: 0.5 });
   connectBridge();
 });
-chrome.runtime.onStartup.addListener(() => connectBridge());
+chrome.runtime.onStartup.addListener(async () => {
+  connectBridge();
+  // A new browser session numbers its tabs again, so the backup may point at the user's own tabs.
+  const reg = await loadTabRegistry();
+  for (const id of restoredTabs) reg.delete(id);
+  lostTabs = {}; restoredTabs = [];
+  await chrome.storage.session.remove(LOST_TABS_KEY);
+  await saveTabRegistry();
+});
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === 'bridge-reconnect') connectBridge();
 });
