@@ -12,6 +12,12 @@ Designed for multi-agent workflows:
 - **You and the agent in the same browser**: agents leave short comments on the page (`note`), and the side panel shows the history and lets you point at an element and write to the agent.
 - **1-command setup + zero-copy-paste auto-pairing**: interactive browser selector, automatic Native Messaging registration, and idempotent MCP client setup.
 
+## Demo
+
+Glint recorded this browser test on a local page. The agent clicks buttons by their accessible names, checks the cart count after each click, and verifies the cart is empty after clearing it.
+
+![Glint clicks Add to cart twice, then Clear cart. The status goes from empty to one item, two items, and back to empty.](docs/media/glint-browser-demo.gif)
+
 ---
 
 ## Quick Start
